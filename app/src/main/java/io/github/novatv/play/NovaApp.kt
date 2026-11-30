@@ -50,6 +50,7 @@ class NovaApp : Application() {
             override val recorder = recorder
             override val alerter: io.github.novatv.play.data.GameAlerter? = if (PHONE) AndroidGameAlerter(this@NovaApp) else null
             override val pushToken: String? get() = Push.token
+            override val systemDensity: Float get() = resources.displayMetrics.density
             override val previewEngine = preview
             override fun exitApp() {
                 // Screens closed and out of recents, then the process ended (as a force stop would), so nothing

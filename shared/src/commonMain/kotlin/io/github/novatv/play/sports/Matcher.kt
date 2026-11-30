@@ -36,6 +36,7 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
     fun airings(ev: SportEvent, broadcasts: List<Broadcast> = ev.broadcasts.map { Broadcast(it, null, "ESPN") }, limit: Int = 16): List<Airing> =
         cache.getOrPut("${ev.id}|$limit|" + broadcasts.joinToString(",") { it.channel }) { find(ev, broadcasts, limit) }
 
+
     private fun find(ev: SportEvent, broadcasts: List<Broadcast>, limit: Int): List<Airing> {
         val out = LinkedHashMap<String, Airing>()
         // Channels you picked yourself (Fix Match): for this game, then for either team's games.
@@ -60,13 +61,13 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
         if (epg.hasData) {
             val words = if (ev.home != null && ev.away != null) listOfNotNull(keyword(ev.home), keyword(ev.away))
                 else leagueWords(ev)
-            if (words.isNotEmpty()) for (p in epg.find(words, from, to)) {
+            if (words.isNotEmpty()) for (p in epg.find(words, from, to).filter { liveListing(it, ev) }) {
                 for (c in byKey[p.channelKey].orEmpty()) out.putNew(c.id, Airing(c, p, "In your TV guide"))
             }
             // One side's name plus the competition catches "Arsenal: Premier League Live" style titles.
             if (out.isEmpty() && ev.home != null && ev.away != null) {
                 for (side in ev.teams) keyword(side)?.let { w ->
-                    for (p in epg.find(listOf(w), from, to).filter { prog -> leagueWords(ev).any { prog.title.contains(it, true) || prog.desc?.contains(it, true) == true } })
+                    for (p in epg.find(listOf(w), from, to).filter { prog -> liveListing(prog, ev) && leagueWords(ev).any { prog.title.contains(it, true) || prog.desc?.contains(it, true) == true } })
                         for (c in byKey[p.channelKey].orEmpty()) out.putNew(c.id, Airing(c, p, "In your TV guide"))
                 }
             }
@@ -75,23 +76,40 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
             competition(ev)?.let { comp ->
                 val own = ev.league.name.split(' ').filter { it in bodies }
                 val codes = countryCodes[io.github.novatv.play.App.store.sportsCountry].orEmpty()
-                epg.find(listOf(comp), ev.start + 10 * 60_000L, ev.start + 20 * 60_000L, limit = 300)
-                    .filter { it.start <= ev.start + 15 * 60_000L && unnamed(it.title, own) }
-                    .flatMap { p -> byKey[p.channelKey].orEmpty().map { it to p } }
+                val found = epg.find(listOf(comp), ev.start + 10 * 60_000L, ev.start + 20 * 60_000L, limit = 300)
+                    // Starting around kick-off (40 minutes before to 15 after): a "Premier League" block that began
+                    // hours earlier (10:50 for a 12:30 game) spans several games and says little about this one.
+                    .filter { it.start <= ev.start + 15 * 60_000L && it.start >= ev.start - 40 * 60_000L && unnamed(it.title, own) }
+                // "Live: Premier League Soccer" beside "Premier League 1-11" (a show): when some say live, only those.
+                val live = found.filter { liveWord.containsMatchIn(it.title) }
+                val kept = live.ifEmpty { found }
+                // The only game of its competition kicking off then: a live one can't be another game, so it is this one.
+                val alone = live.isNotEmpty() && onlyGameThen(ev)
+                val why = if (alone) "In your TV guide" else "$comp at kick-off"
+                kept.flatMap { p -> byKey[p.channelKey].orEmpty().map { it to p } }
                     // The user's country first: "UK: TNT SPORTS 2" or a guide key ending ".uk".
                     .sortedBy { (c, p) -> if (codes.any { c.name.startsWith("$it:", true) || p.channelKey.endsWith(".$it", true) }) 0 else 1 }
-                    .forEach { (c, p) -> out.putNew(c.id, Airing(c, p, "$comp at kick-off")) }
+                    .forEach { (c, p) -> out.putNew(c.id, Airing(c, p, why)) }
             }
         }
         // Broadcasters ESPN lists ("Sky Sports Main Event", "ESPN", "beIN SPORTS 1"), matched against channel names.
         val guideFound = out.values.any { it.programme != null || it.why == "Match feed" }
         val mine = preferredRegions()
         for (b in broadcasts) {
+            // A streaming service ("Paramount+") is only its own feeds ("US: PARAMOUNT+ 04"), not the TV channels it shares a name with.
+            // "Paramount+" must be followed by its + or "plus" in the channel's name: "PLAY+: PARAMOUNT NETWORK" is not it.
+            val streaming = b.channel.trim().endsWith("+")
+            val ownFeed = Regex(Regex.escape(b.channel.trim().dropLast(1).trim()) + """\s*(\+|plus)""", RegexOption.IGNORE_CASE)
             // Exact first: the broadcaster's own guide id in its country ("TNT Sports 2", United Kingdom -> tntsports2.uk),
             // so "TNT SPORTS 2 HEVC 4K" or "TNT 2" in another country aren't mistaken for it.
             val codes = b.country?.let { countryCodes[it] ?: listOf(it.lowercase().take(2)) }
             if (codes != null) for (id in epg.idsFor(broadcasterCore(b.channel), codes))
-                for (c in byKey[id].orEmpty()) out.putNew(c.id, Airing(c, null, "Broadcaster: ${b.channel} (${b.country})"))
+                for (c in byKey[id].orEmpty()) {
+                    // "Paramount+" read as paramount.us, Paramount Network's guide: its channels ("US: PARAMOUNT HD") aren't the service.
+                    if (streaming && !ownFeed.containsMatchIn(c.name)) continue
+                    if (showsSomethingElse(c, ev)) continue
+                    out.putNew(c.id, Airing(c, null, "Broadcaster: ${b.channel} (${b.country})"))
+                }
             // By name only, a broadcaster from another country (ESPN's "Paramount+" is for US viewers) is a guess among
             // dozens of like-named channels ("Paramount+ 04", "05"…): left out once the guide has found the game.
             if (guideFound) {
@@ -101,14 +119,11 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
             val n = broadcasterCore(b.channel)
             if (n.length < 4) continue
             val why = "Broadcaster: ${b.channel}" + (b.country?.let { " ($it)" } ?: "")
-            // A streaming service ("Paramount+") is only its own feeds ("US: PARAMOUNT+ 04"), not the TV channels it shares a name with.
-            // "Paramount+" must be followed by its + or "plus" in the channel's name: "PLAY+: PARAMOUNT NETWORK" is not it.
-            val streaming = b.channel.trim().endsWith("+")
-            val ownFeed = Regex(Regex.escape(b.channel.trim().dropLast(1).trim()) + """\s*(\+|plus)""", RegexOption.IGNORE_CASE)
             for ((name, c) in named) if (name == n || name.startsWith(n) || (n.length >= 6 && name.contains(n))) {
                 val words = c.name.lowercase()
                 if (streaming && !ownFeed.containsMatchIn(c.name)) continue
                 if (name != n && notSport.any { Regex("""\b$it\b""").containsMatchIn(words) }) continue
+                if (showsSomethingElse(c, ev)) continue
                 out.putNew(c.id, Airing(c, null, why))
             }
         }
@@ -120,6 +135,23 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
         }
         return ordered.take(maxOf(limit, ordered.count { it.why == "Match feed" }))
     }
+
+    /**
+     * Whether [c]'s own TV guide lists something else at [ev]'s kick-off (a film, another show): then a broadcaster
+     * named after it isn't showing this game there, whatever the sports listings say. No guide there: not known, kept.
+     */
+    private fun showsSomethingElse(c: Channel, ev: SportEvent): Boolean {
+        val progs = epg.keys(c).flatMap { epg.programmes(it, ev.start + 5 * 60_000L, ev.start + 20 * 60_000L) }
+        if (progs.isEmpty()) return false
+        return progs.none { gameWords(ev).any { w -> Epg.norm(it.title).contains(w) } }
+    }
+
+    /** Words that name [ev] in a listing: each side's name (its longer words), the short names, and the competition. */
+    private fun gameWords(ev: SportEvent): List<String> =
+        (listOfNotNull(ev.home?.name, ev.home?.short, ev.away?.name, ev.away?.short, ev.league.name) + ev.title.split(" v ", " vs ", " - ", " @ "))
+            .flatMap { it.split(' ', '-', '.') }.map { Epg.norm(it) }.filter { it.length >= 4 && it !in genericWords }.distinct()
+
+    private val genericWords = setOf("united", "city", "club", "real", "sporting", "athletic", "league", "football", "calcio", "town", "county", "rovers")
 
     /**
      * Games of [league] the guide lists by the competition's name alone ("UEFA Champions League", "Champions League"),
@@ -252,6 +284,30 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
         private val notSport = listOf("cinema", "classic", "movies?", "films?", "kids", "comedy", "drama", "series", "news",
             "crime", "family", "docs?", "documentary", "novelas", "music", "junior", "nick")
         /** Programmes about a competition rather than one of its games. */
+        /** A listing that says it's live ("Live: Premier League Soccer", "En vivo", "En direct", "Ao vivo", "In diretta"). */
+        private val liveWord = Regex("""\b(live|en vivo|en directo|en direct|direct|ao vivo|in diretta|diretta|live:)\b""", RegexOption.IGNORE_CASE)
+
+        /** Whether [ev] is the only game of its competition kicking off within 45 minutes of it (from Sports' list). */
+        internal fun onlyGameThen(ev: SportEvent, all: List<SportEvent> = runCatching { io.github.novatv.play.App.repo.sports.value.events }.getOrDefault(emptyList())): Boolean {
+            if (all.isEmpty()) return false
+            return all.none { o -> o.id != ev.id && o.league.id == ev.league.id && kotlin.math.abs(o.start - ev.start) <= 45 * 60_000L }
+        }
+
+        /**
+         * A guide listing that is the game itself, live: not a "coming up" or "finished" card, highlights or a replay
+         * (Canal+ Live 8: "A venir : Leeds / Coventry" at kick-off, then the match an hour in), and starting no later
+         * than 30 minutes after kick-off (later is a delayed showing, or a guide that's off).
+         */
+        internal fun liveListing(p: io.github.novatv.play.data.Programme, ev: SportEvent): Boolean =
+            p.start <= ev.start + 30 * 60_000L && !notTheGame.containsMatchIn(p.title)
+
+        /** "A venir :", "Terminé :", "Next:", highlights and replays: they name the game, but aren't it. */
+        private val notTheGame = Regex(
+            """^\s*(à venir|a venir|prochainement|terminé|termine|coming up|up next|next\b|later\b|preview|highlights|replay|rewind|""" +
+            """re-?run|rediffusion|résumé|resumen|resumo|melhores momentos|zusammenfassung|wiederholung|vorschau|""" +
+            """sintesi|differita|en différé|diferido|repetición|repeticion)|\b(highlights|en différé|replay)\b|\(r\)""",
+            RegexOption.IGNORE_CASE)
+
         private val notLive = listOf("youth", "goals", "highlights", "review", "magazine", "stories", "show", "classic", "rewind", "preview")
         /** Short upper-case words that are part of a channel's name, not a country code. */
         private val keepTails = setOf("tv", "hd", "uhd", "one", "max", "ppv", "plus")

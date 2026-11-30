@@ -113,7 +113,7 @@ internal fun AllEvents(nav: Nav) {
             }
             when {
                 tab == SportsTab.CHANNELS -> GuideSports(st.epgVersion)
-                sports.loading && sports.events.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner() }
+                sports.loading && sports.events.isEmpty() -> Placeholders(rows = 8)
                 shown.isEmpty() -> Message(
                     when (tab) { SportsTab.LIVE -> "Nothing live right now"; SportsTab.MINE -> "No matches for your teams"; else -> "No matches" },
                     when (tab) { SportsTab.MINE -> "Open a match and star a team to follow it."; SportsTab.LIVE -> "Try Today or Upcoming."; else -> null })

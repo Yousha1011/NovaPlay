@@ -92,9 +92,13 @@ fun HomeScreen(nav: Nav) {
     val adultSeriesCats = remember(st.lib, hideAdult) { if (hideAdult) adultCategoryIds(st.lib.seriesCategories) else emptySet() }
     val newMovies = remember(st.index, adultMovieCats) { st.index?.moviesByAdded?.asSequence()?.filter { it.categoryId !in adultMovieCats }?.take(20)?.toList().orEmpty() }
     val newSeries = remember(st.index, adultSeriesCats) { st.index?.seriesByAdded?.asSequence()?.filter { it.categoryId !in adultSeriesCats }?.take(20)?.toList().orEmpty() }
+    // Looked up by id, not by building every film's key: that made a string per film (hundreds of thousands) on the
+    // main thread each time the library changed, a 0.6-0.8 s freeze on a Fire TV while the app opened.
+    val sid = prefix.removePrefix("ch:").removeSuffix(":")
     val hero = remember(lib, resume, newMovies, newSeries) {
-        pickHero(resume, { k -> lib.movies.firstOrNull { App.repo.movieKey(it) == k } },
-            { k -> lib.series.firstOrNull { k.startsWith(App.repo.seriesKey(it).replaceFirst("se:", "ep:") + ":") } }, newMovies, newSeries)
+        pickHero(resume, { k -> k.removePrefix("mv:$sid:").takeIf { it != k }?.let { id -> lib.movies.firstOrNull { it.id == id } } },
+            { k -> k.removePrefix("ep:$sid:").takeIf { it != k }?.substringBefore(':')?.let { id -> lib.series.firstOrNull { it.id == id } } },
+            newMovies, newSeries)
     }
     val nothing = hero == null && favChannels.isEmpty() && recent.isEmpty() && liveSports.isEmpty() && lib.channels.isEmpty()
 
@@ -165,8 +169,13 @@ fun HomeScreen(nav: Nav) {
             }
         }
         // Nothing loaded yet, or a playlist with nothing in it: say so instead of an empty page.
-        if (nothing) Message(if (st.status.isNotBlank()) "Loading your playlist" else "Nothing here yet",
-            if (st.status.isNotBlank()) st.status else st.error ?: "Your playlist has no channels, movies or series.")
+        // Still opening (or loading for the first time): outlines of what's coming, not a "Loading" message.
+        if (nothing && (st.status.isNotBlank() || st.loading)) Column(Modifier.fillMaxSize().padding(top = 90.dp, start = S.gutter)) {
+            Placeholders(rows = 6, poster = true)
+            Spacer(Modifier.height(30.dp))
+            Placeholders(rows = 4)
+        }
+        else if (nothing) Message("Nothing here yet", st.error ?: "Your playlist has no channels, movies or series.")
     }
 }
 

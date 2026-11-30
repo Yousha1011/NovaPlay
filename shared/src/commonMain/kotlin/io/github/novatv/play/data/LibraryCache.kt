@@ -43,7 +43,13 @@ object LibraryCache {
     }
 
     /** The library and when it was saved, or null when there is none (or it is from an older version). */
-    fun read(f: Path): Pair<Library, Long>? {
+    fun read(f: Path): Pair<Library, Long>? = read(f) { }
+
+    /**
+     * As [read], handing [channels] the library with its channels only as soon as they are read (they come first in
+     * the file): a big playlist's films and series take seconds more on a Fire TV, and Live TV needn't wait for them.
+     */
+    fun read(f: Path, channels: (Library) -> Unit): Pair<Library, Long>? {
         if (!fs.exists(f)) return null
         return try {
             fs.source(f).buffer().use { i ->
@@ -53,14 +59,15 @@ object LibraryCache {
                 val lc = i.cats(); val mc = i.cats(); val sc = i.cats()
                 // Repeated texts are read into one shared copy each (see Dedupe).
                 val d = Dedupe()
-                val channels = List(i.readInt()) { Channel(i.str()!!, i.str()!!, d.of(i.str()), d.req(i.str()!!), d.of(i.str()), i.str(), i.readInt(), i.bool(), i.str()) }
+                val chans = List(i.readInt()) { Channel(i.str()!!, i.str()!!, d.of(i.str()), d.req(i.str()!!), d.of(i.str()), i.str(), i.readInt(), i.bool(), i.str()) }
+                runCatching { channels(Library(lc, chans, mc, emptyList(), sc, emptyList(), epg)) }
                 val movies = List(i.readInt()) { Movie(i.str()!!, i.str()!!, d.of(i.str()), d.req(i.str()!!), d.of(i.str()), d.of(i.str()), i.str(), d.of(i.str()), i.readLong(), i.str()) }
                 val series = List(i.readInt()) {
                     val id = i.str()!!; val name = i.str()!!; val poster = d.of(i.str()); val cat = d.req(i.str()!!); val rating = d.of(i.str()); val plot = i.str(); val year = d.of(i.str()); val added = i.readLong()
                     val eps = List(i.readInt()) { Episode(i.str()!!, i.readInt(), i.readInt(), i.str()!!, i.str(), i.str(), i.readInt(), i.str(), i.str(), i.str()) }
                     Series(id, name, poster, cat, rating, plot, year, added, eps)
                 }
-                Library(lc, channels, mc, movies, sc, series, epg) to at
+                Library(lc, chans, mc, movies, sc, series, epg) to at
             }
         } catch (e: Exception) { null }
     }

@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowBackground">@drawable/launch</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:colorAccent">#FF5B8CFF</item>
     </style>
 
     <!-- The full-screen player: opaque here (phone); see-through on the TV (src/tv), over the app. -->
-    <style name="PlayerTheme" parent="AppTheme" />
+    <style name="PlayerTheme" parent="AppTheme">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>

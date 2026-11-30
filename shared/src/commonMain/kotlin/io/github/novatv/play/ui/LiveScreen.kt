@@ -139,7 +139,10 @@ fun LiveScreen(nav: Nav) {
             }
             Spacer(Modifier.width(18.dp))
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (group.channels.isEmpty()) {
+                val opening = App.repo.state.collectAsState().value.let { it.lib.channels.isEmpty() && (it.status.isNotBlank() || it.loading) }
+                if (group.channels.isEmpty() && opening) {
+                    Placeholders(rows = 9)
+                } else if (group.channels.isEmpty()) {
                     Message(if (group.id == "fav") "No favourites yet" else "Nothing here",
                         if (group.id == "fav") "Hold OK on any channel to add it." else null)
                 } else {

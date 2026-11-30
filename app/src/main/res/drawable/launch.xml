@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shown the moment NovaPlay is opened, while Android starts it (a few seconds on a Fire TV): the logo on its own
+     background colour (the logo's edge, so they meet without a seam) and the loading bar's empty track below it. The
+     app draws the same picture once it runs, fills the bar, and fades into Home (Root.kt, LaunchOverlay). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/launch_bg" />
+    <item android:width="160dp" android:height="160dp" android:gravity="center" android:drawable="@mipmap/ic_launcher" />
+    <!-- 120dp below the centre: a top inset of twice that moves a centred item down by it. -->
+    <item android:width="220dp" android:height="4dp" android:gravity="center" android:top="240dp" android:drawable="@drawable/launch_track" />
+</layer-list>

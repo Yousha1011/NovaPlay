@@ -101,11 +101,19 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: String? 
     }
 }
 
+/**
+ * False inside a tab kept built but hidden: its endless animations (spinners, pulsing placeholders) then stand still,
+ * since one running there redrew the app on every frame for nothing, slowing everything on a Fire TV.
+ */
+val LocalPageShown = androidx.compose.runtime.staticCompositionLocalOf { true }
+
 @Composable
 fun Spinner(modifier: Modifier = Modifier, size: Dp = 36.dp) {
+    if (!LocalPageShown.current) { Canvas(modifier.size(size)) {}; return }
     val t = rememberInfiniteTransition(label = "spin")
-    val a by t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a")
-    Canvas(modifier.size(size).rotate(a)) {
+    val a = t.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "a")
+    // Turned while drawing, so the spinner doesn't recompose on every frame.
+    Canvas(modifier.size(size).graphicsLayer { rotationZ = a.value }) {
         drawArc(Brush.sweepGradient(listOf(Color.Transparent, C.accent)), 0f, 300f, false, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
     }
 }
@@ -151,3 +159,30 @@ fun Backdrop(modifier: Modifier = Modifier) {
 
 @Composable
 fun Dot(color: Color, size: Dp = 8.dp) = Box(Modifier.size(size).clip(CircleShape).background(color))
+
+/**
+ * Grey outlines of rows (a logo and two lines each), gently pulsing, where content is about to appear: the screen
+ * looks ready at once instead of saying "Loading". [poster] draws poster cards in a row instead (films, series).
+ */
+@Composable
+fun Placeholders(rows: Int = 6, poster: Boolean = false, modifier: Modifier = Modifier) {
+    // The pulse is applied while drawing (the rows don't recompose on every frame), and only on the tab on screen.
+    val pulse = if (LocalPageShown.current) rememberInfiniteTransition(label = "placeholders").animateFloat(0.45f / 0.85f, 1f,
+        infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Reverse), label = "pulse") else null
+    val shade = C.panelHi.copy(alpha = C.panelHi.alpha * 0.85f)
+    val layer = modifier.graphicsLayer { alpha = pulse?.value ?: 0.75f }
+    if (poster) Row(layer.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        repeat(rows) { Box(Modifier.width(150.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).background(shade)) }
+    } else Column(layer.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        repeat(rows) { i ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(78.dp, 52.dp).clip(RoundedCornerShape(8.dp)).background(shade))
+                Spacer(Modifier.width(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.width((220 + (i * 37) % 120).dp).height(16.dp).clip(RoundedCornerShape(4.dp)).background(shade))
+                    Box(Modifier.width((140 + (i * 53) % 90).dp).height(12.dp).clip(RoundedCornerShape(4.dp)).background(shade))
+                }
+            }
+        }
+    }
+}

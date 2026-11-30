@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -70,6 +71,7 @@ import io.github.novatv.play.platform.Device
 import io.github.novatv.play.platform.cacheDir
 import io.github.novatv.play.res.Res
 import io.github.novatv.play.res.logo_mark
+import io.github.novatv.play.res.launch_logo
 import io.github.novatv.play.ui.AddSourceScreen
 import io.github.novatv.play.ui.Backdrop
 import io.github.novatv.play.ui.BackHandler
@@ -216,6 +218,7 @@ fun Root() {
     }
     Box(Modifier.fillMaxSize()) {
         RootBody()
+        LaunchOverlay()
         io.github.novatv.play.ui.UpdatePrompt()
     }
     io.github.novatv.play.ui.UpdateCheck()
@@ -239,6 +242,40 @@ fun ImageLoaderSetup() {
             }
             .diskCache { DiskCache.Builder().directory(cacheDir() / "images").maxSizeBytes(if (App.host.lowMemory) 100L * 1024 * 1024 else 250L * 1024 * 1024).build() }
             .build()
+    }
+}
+
+/** The opening fade has played (once per start of the app, not again when a screen is rebuilt). */
+private var introPlayed = false
+
+/** The opening's two steps: the loading bar filling, then Home fading in over the logo. */
+private object Intro {
+    val bar = androidx.compose.animation.core.Animatable(0f)
+    val fade = androidx.compose.animation.core.Animatable(0f)
+}
+
+/** Launch colour: the logo picture's own edge, so logo and screen meet without a seam (app/res/values/colors.xml). */
+private val LaunchBg = Color(0xFF01010E)
+
+/**
+ * The start-up screen drawn again by the app, exactly over the system's (logo 160dp in the middle, the bar's track
+ * 120dp below its centre): its bar fills, then it fades as Home comes in. Gone once the opening has played. TV and
+ * Windows only (the phone app has its own screens).
+ */
+@Composable
+private fun LaunchOverlay() {
+    if (Look.modern) return
+    val fade = Intro.fade.value
+    if (fade >= 1f) return
+    // In the system's units (the TV app draws at its own scale): the same size and place as the system's picture.
+    val d = androidx.compose.ui.platform.LocalDensity.current.density
+    val sys = App.host.systemDensity
+    fun u(v: Int) = if (sys > 0f) (v * sys / d).dp else v.dp
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - fade }.background(LaunchBg), contentAlignment = Alignment.Center) {
+        Image(painterResource(Res.drawable.launch_logo), "NovaPlay", Modifier.size(u(160)))
+        Box(Modifier.offset(y = u(120)).size(u(220), u(4)).clip(RoundedCornerShape(u(2))).background(Color(0x26FFFFFF))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(Intro.bar.value).background(Brush.horizontalGradient(listOf(Color(0xFF3B8BFF), Color(0xFFB04DFF), Color(0xFFFF8A3D)))))
+        }
     }
 }
 
@@ -275,7 +312,24 @@ private fun RootBody() {
         scope.launch { delay(30); try { nav.railFocus.requestFocus() } catch (e: Exception) { } }
     })
     val account by io.github.novatv.play.data.AccountSync.user.collectAsState()
-    Box(Modifier.fillMaxSize()) {
+    // Opening: the logo screen the system showed while starting the app, drawn again here with its loading bar, which
+    // fills; then Home fades in over it with a slight zoom. Once per start of the app.
+    val intro = Intro.fade
+    val bar = Intro.bar
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (!introPlayed) {
+            introPlayed = true
+            // After Home's first frames are on screen: the first one takes about half a second on a Fire TV, and an
+            // animation started before it finished unseen.
+            repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+            bar.animateTo(1f, androidx.compose.animation.core.tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+            intro.animateTo(1f, androidx.compose.animation.core.tween(450, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+        }
+    }
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        val v = intro.value
+        alpha = v; scaleX = 0.96f + 0.04f * v; scaleY = 0.96f + 0.04f * v
+    }) {
         Backdrop()
         // Logging in comes first (when this build knows where accounts are kept).
         if (account == null && io.github.novatv.play.data.AccountSync.available) {
@@ -289,33 +343,52 @@ private fun RootBody() {
         val top = nav.stack.lastOrNull()
         // The rail floats over the screen: it widens over the content instead of pushing it, so opening it
         // doesn't lay the whole screen out again on every frame.
-        Box(if (top != null) Modifier.layout { m, c -> m.measure(c); layout(0, 0) {} } else Modifier.fillMaxSize()) {
+        Box((if (top != null) Modifier.layout { m, c -> m.measure(c); layout(0, 0) {} } else Modifier.fillMaxSize())
+            .onPreviewKeyEvent { lastInputMs = io.github.novatv.play.platform.nowMs(); false }) {
             // The last few tabs stay built, hidden, so going back to one is instant. Hidden ones stay measured (so they
             // show without laying out their rows again, which took ~90 ms) but are not placed: not drawn, not focusable;
             // only [KEEP_TABS] are kept, to stay well inside the Fire TV's memory.
             val visited = remember { mutableStateListOf<Tab>() }
             // Fewer on a device with little memory; only the open one when the device runs short.
-            val keep = if (App.host.lowMemory) 2 else KEEP_TABS
+            val keep = if (App.host.lowMemory) KEEP_TABS_LOW else KEEP_TABS
             val pressure by App.memoryPressure.collectAsState()
             androidx.compose.runtime.LaunchedEffect(pressure) { if (pressure > 0) visited.retainAll(listOf(nav.tab)) }
             if (visited.lastOrNull() != nav.tab) {
                 visited.remove(nav.tab); visited.add(nav.tab)
                 while (visited.size > keep) visited.removeAt(0)
             }
+            // Live TV, Sports and the TV guide built ahead, hidden, one at a time once the playlist is in: their first
+            // visit took 300-650 ms on a Fire TV (built from scratch), now they are ready when opened. Kept behind the
+            // open tab (first to go when others are opened), and not while memory runs short.
+            val ready = state.lib.channels.isNotEmpty() && !state.loading && state.status.isBlank()
+            // Building one still takes the main thread for 0.4-0.8 s, so each waits for a pause: 3 s with no key pressed
+            // (it froze the remote right when people started using the app otherwise).
+            androidx.compose.runtime.LaunchedEffect(ready) {
+                if (!ready) return@LaunchedEffect
+                delay(4000)
+                for (t in listOf(Tab.LIVE, Tab.SPORTS, Tab.GUIDE)) {
+                    while (io.github.novatv.play.platform.nowMs() - lastInputMs < 3000) delay(500)
+                    if (pressure > 0 || t in visited || visited.size >= keep) continue
+                    visited.add(0, t)
+                    delay(2500)
+                }
+            }
+            builtTabs = visited
             // Separate drawing layers for the page and the menu: the menu's focus animation then repaints only the menu.
             Box(Modifier.fillMaxSize().padding(start = S.rail).graphicsLayer()) {
                 for (t in visited) key(t) {
                     // Each page is a focus group that remembers where focus was: Right from the rail, or Back from a
                     // detail page, lands on the item last used instead of the page's first one. Hidden pages keep the
                     // same group (only their placement changes), so they remember it while another tab is open too.
+                    // No slide between tabs: the animation itself stuttered on a Fire TV, so a tab now just appears.
                     Box(Modifier.topExit(App.device == Device.TV, focusManager, nav.page(t), nav.topExit).rememberFocus(nav.page(t))
-                        .then(Modifier.arrive(nav.tab, active = t == nav.tab, shift = 22.dp, sideways = true))
                         .then(if (t == nav.tab) Modifier.fillMaxSize() else Modifier.layout { m, c -> m.measure(c); layout(0, 0) {} })) {
                         // The TV window plays on across Live TV, the TV guide and Sports, and in the corner of Movies,
                         // Series, Recordings and Search; Home and Settings let it go.
                         androidx.compose.runtime.LaunchedEffect(nav.tab) {
                             if (nav.tab !in WINDOW_TABS) App.preview.stop()
                         }
+                        androidx.compose.runtime.CompositionLocalProvider(io.github.novatv.play.ui.LocalPageShown provides (t == nav.tab)) {
                         when (t) {
                             Tab.HOME -> HomeScreen(nav)
                             Tab.LIVE -> if (App.store.liveViewMode == "LIST") io.github.novatv.play.ui.LiveScreen(nav) else io.github.novatv.play.ui.LiveGuideScreen(nav)
@@ -326,6 +399,7 @@ private fun RootBody() {
                             Tab.SEARCH -> SearchScreen(nav)
                             Tab.SETTINGS -> SettingsScreen(nav)
                             Tab.RECORDINGS -> io.github.novatv.play.ui.RecordingsScreen(nav)
+                        }
                         }
                     }
                 }
@@ -396,7 +470,12 @@ private fun Rail(nav: Nav, onFocus: (Boolean) -> Unit) {
                         .onFocusChanged {
                             itemFocused = it.isFocused
                             // Opens the tab once focus rests on it, so moving through the menu doesn't build every screen on the way.
-                            if (it.isFocused) { pendingTab = t; scope.launch { delay(150); if (pendingTab == t && nav.tab != t) nav.tab = t } }
+                            // A tab already built opens at once (nothing to build on the way); others after a short rest.
+                            if (it.isFocused) {
+                                pendingTab = t
+                                if (t in builtTabs) { if (nav.tab != t) nav.tab = t }
+                                else scope.launch { delay(150); if (pendingTab == t && nav.tab != t) nav.tab = t }
+                            }
                         }
                         // A click wins over the focus landing first on the open tab's item (focus entering the menu is sent
                         // there), whose delayed switch would otherwise take the page straight back: the second-click bug.
@@ -424,8 +503,16 @@ private fun Rail(nav: Nav, onFocus: (Boolean) -> Unit) {
     }
 }
 
+/** The tabs built right now (on screen or hidden), for the menu: those open without waiting. */
+private var builtTabs: List<Tab> = emptyList()
+
+/** When a key was last pressed: tabs are built ahead only while the remote rests. */
+@kotlin.concurrent.Volatile private var lastInputMs = 0L
+
 /** How many tabs stay built in memory (the one on screen included). */
-private const val KEEP_TABS = 4
+private const val KEEP_TABS = 6
+/** On a device with under 2 GB (a Fire TV Stick): NovaPlay now uses about 280 MB there, so 4 fit. */
+private const val KEEP_TABS_LOW = 4
 
 /** Tabs the TV window keeps playing on (see [CORNER_TABS] for those that show it in a corner). */
 internal val WINDOW_TABS = setOf(Tab.LIVE, Tab.GUIDE, Tab.SPORTS, Tab.MOVIES, Tab.SERIES, Tab.RECORDINGS, Tab.SEARCH)

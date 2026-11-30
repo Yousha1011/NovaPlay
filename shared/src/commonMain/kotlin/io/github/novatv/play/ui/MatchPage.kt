@@ -138,85 +138,93 @@ fun MatchPage(e: SportEvent, videoSlot: @Composable () -> Unit, onClose: () -> U
     fun rowOf(s: Side?) = s?.let { side -> rows.firstOrNull { it.id == side.id } ?: rows.firstOrNull { it.name.equals(side.name, true) } }
 
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) {
-            // Windows has no remote Back: a button. The TV keeps the line (its remote's Back closes the page).
-            if (App.device == io.github.novatv.play.platform.Device.DESKTOP) androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Pill("Back", onClick = onClose, icon = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack)
-                Spacer(Modifier.width(14.dp))
-                Text(listOfNotNull(e.subtitle ?: e.league.name, e.venue).joinToString(" · "),
-                    style = T.small.copy(color = SportsLook.Dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            } else Text("‹ Sports    " + listOfNotNull(e.subtitle ?: e.league.name, e.venue).joinToString(" · "),
-                style = T.small.copy(color = SportsLook.Dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(10.dp))
-            Scoreboard(e, homePage, awayPage, rowOf(home), rowOf(away), first) { card = it }
-            Spacer(Modifier.height(18.dp))
-            Text("WATCH ON YOUR CHANNELS", style = T.eyebrow.copy(color = SportsLook.Dim))
-            Spacer(Modifier.height(8.dp))
+        // A lazy list: every channel and stream in one list, drawn only as it scrolls into view (all of a big
+        // playlist's versions drawn at once left a Fire TV seconds behind each key and out of memory).
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "top") {
+                Column {
+                    // Windows has no remote Back: a button. The TV keeps the line (its remote's Back closes the page).
+                    if (App.device == io.github.novatv.play.platform.Device.DESKTOP) androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Pill("Back", onClick = onClose, icon = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowBack)
+                        Spacer(Modifier.width(14.dp))
+                        Text(listOfNotNull(e.subtitle ?: e.league.name, e.venue).joinToString(" · "),
+                            style = T.small.copy(color = SportsLook.Dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else Text("‹ Sports    " + listOfNotNull(e.subtitle ?: e.league.name, e.venue).joinToString(" · "),
+                        style = T.small.copy(color = SportsLook.Dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(10.dp))
+                    Scoreboard(e, homePage, awayPage, rowOf(home), rowOf(away), first) { card = it }
+                    Spacer(Modifier.height(10.dp))
+                    Text("WATCH ON YOUR CHANNELS", style = T.eyebrow.copy(color = SportsLook.Dim))
+                }
+            }
             val shown = listed
             when {
-                shown == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Spinner(size = 24.dp)
-                    // A TV guide loading takes most of a TV's power: the lookup waits on it, so say so.
-                    App.repo.state.collectAsState().value.epgStatus?.let {
-                        Spacer(Modifier.width(10.dp)); Text("Finding channels · $it", style = T.small.copy(color = SportsLook.Dim))
+                shown == null -> item(key = "finding") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Spinner(size = 24.dp)
+                        // A TV guide loading takes most of a TV's power: the lookup waits on it, so say so.
+                        App.repo.state.collectAsState().value.epgStatus?.let {
+                            Spacer(Modifier.width(10.dp)); Text("Finding channels · $it", style = T.small.copy(color = SportsLook.Dim))
+                        }
                     }
                 }
-                shown.isEmpty() -> Text("Not found in your channels' guide or names. Pick a channel to remember one for this game.", style = T.small)
-                else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // OK plays it in the TV window; hold OK opens it full screen. Every version, a row each.
-                    // The first 10 drawn (each row a logo and a guide line; all of a big playlist's versions at once
-                    // left a Fire TV seconds behind each key and out of memory); the rest on request.
-                    var all by androidx.compose.runtime.remember(e.id) { androidx.compose.runtime.mutableStateOf(false) }
+                shown.isEmpty() -> item(key = "none") {
+                    Text("Not found in your channels' guide or names. Pick a channel to remember one for this game.", style = T.small)
+                }
+                // OK plays it in the TV window; hold OK opens it full screen. Every version, a row each.
+                else -> {
                     val chans = shown.map { it.channel }
-                    (if (all) shown else shown.take(10)).forEach { a ->
+                    items(shown.size, key = { "ch_" + shown[it].channel.id }) { i ->
+                        val a = shown[i]
                         AiringRow(a, onLongClick = { fullScreen(a.channel, chans, onWatch) }) { watchOrFull(a.channel, chans, onWatch) }
                     }
-                    if (!all && shown.size > 10) Pill("Show ${shown.size - 10} more", onClick = { all = true })
                 }
             }
             if (fromAddons.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Text("FROM YOUR ADDONS", style = T.eyebrow.copy(color = SportsLook.Dim))
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    fromAddons.forEachIndexed { i, a ->
-                        AiringRow(a, onLongClick = { fullScreen(a.channel, fromAddons.map { it.channel }, onWatch) }) { watchOrFull(a.channel, fromAddons.map { it.channel }, onWatch) }
+                item(key = "addonsTitle") { Text("FROM YOUR ADDONS", style = T.eyebrow.copy(color = SportsLook.Dim), modifier = Modifier.padding(top = 6.dp)) }
+                val addonChans = fromAddons.map { it.channel }
+                items(fromAddons.size, key = { "ad_" + fromAddons[it].channel.id }) { i ->
+                    val a = fromAddons[i]
+                    AiringRow(a, onLongClick = { fullScreen(a.channel, addonChans, onWatch) }) { watchOrFull(a.channel, addonChans, onWatch) }
+                }
+            }
+            if (apps.isNotEmpty()) item(key = "apps") {
+                Column(Modifier.padding(top = 6.dp)) {
+                    Text("WATCH IN THE OFFICIAL APP", style = T.eyebrow.copy(color = SportsLook.Dim))
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (svc in apps) item(key = "app_${svc.name}") { Pill(svc.name, onClick = { io.github.novatv.play.sports.OfficialApps.open(svc) }) }
                     }
                 }
             }
-            if (apps.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Text("WATCH IN THE OFFICIAL APP", style = T.eyebrow.copy(color = SportsLook.Dim))
-                Spacer(Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (svc in apps) item(key = "app_${svc.name}") { Pill(svc.name, onClick = { io.github.novatv.play.sports.OfficialApps.open(svc) }) }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                item(key = "gameinfo") { Pill("Game info", onClick = { gameInfo = true }) }
-                for (s in e.teams) item(key = "f_${s.id}_$follows") {
-                    val key = teamKey(e, s)
-                    val on = isFavTeam(e, s)
-                    Pill((if (on) "★ " else "☆ ") + s.short, onClick = {
-                        App.store.favouriteTeams = if (on) App.store.favouriteTeams.filterNot { it == key || it.endsWith("|${s.name}") }.toSet()
-                            else App.store.favouriteTeams + key
-                        follows++
-                    }, selected = on)
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Panel("FORM · LAST FIVE", Modifier.weight(1f)) {
-                    for ((s, p) in listOf(home to homePage, away to awayPage)) if (s != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                        Text(s.short, style = T.body.copy(fontWeight = FontWeight.Bold, color = Color.White), modifier = Modifier.weight(1f), maxLines = 1)
-                        FormBoxes(p?.form.orEmpty(), lettered = true)
+            item(key = "bottom") {
+                Column(Modifier.padding(top = 6.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        item(key = "gameinfo") { Pill("Game info", onClick = { gameInfo = true }) }
+                        for (s in e.teams) item(key = "f_${s.id}_$follows") {
+                            val key = teamKey(e, s)
+                            val on = isFavTeam(e, s)
+                            Pill((if (on) "★ " else "☆ ") + s.short, onClick = {
+                                App.store.favouriteTeams = if (on) App.store.favouriteTeams.filterNot { it == key || it.endsWith("|${s.name}") }.toSet()
+                                    else App.store.favouriteTeams + key
+                                follows++
+                            }, selected = on)
+                        }
                     }
-                    if (homePage == null && awayPage == null) Text("No recent results for this competition.", style = T.tiny.copy(color = SportsLook.Dim))
-                }
-                Panel("MATCH INFO", Modifier.weight(1f)) {
-                    for (line in listOfNotNull(e.venue, e.subtitle ?: e.league.name, e.detail.takeIf { e.state != State.PRE && it.isNotBlank() }, e.summary))
-                        Text(line, style = T.small.copy(color = Color.White), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 2.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Panel("FORM · LAST FIVE", Modifier.weight(1f)) {
+                            for ((s, p) in listOf(home to homePage, away to awayPage)) if (s != null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+                                Text(s.short, style = T.body.copy(fontWeight = FontWeight.Bold, color = Color.White), modifier = Modifier.weight(1f), maxLines = 1)
+                                FormBoxes(p?.form.orEmpty(), lettered = true)
+                            }
+                            if (homePage == null && awayPage == null) Text("No recent results for this competition.", style = T.tiny.copy(color = SportsLook.Dim))
+                        }
+                        Panel("MATCH INFO", Modifier.weight(1f)) {
+                            for (line in listOfNotNull(e.venue, e.subtitle ?: e.league.name, e.detail.takeIf { e.state != State.PRE && it.isNotBlank() }, e.summary))
+                                Text(line, style = T.small.copy(color = Color.White), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 2.dp))
+                        }
+                    }
                 }
             }
         }

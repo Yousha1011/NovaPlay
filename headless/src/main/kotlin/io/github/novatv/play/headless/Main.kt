@@ -96,7 +96,8 @@ fun main() {
         val slot = "${now.toLocalDate()}-${now.hour}"
         if (now.hour == 5 && slot != lastSlot) { lastSlot = slot; refreshLibrary() }
         if (System.currentTimeMillis() - lastGuide > 2 * 3_600_000L) { lastGuide = System.currentTimeMillis(); App.repo.reloadGuide() }
-        if (System.currentTimeMillis() - lastLibrary > 26 * 3_600_000L) { lastLibrary = System.currentTimeMillis(); refreshLibrary() }
+        // Every 2 hours: providers rename their event channels ("ESPN+ 313") for each game through the day.
+        if (System.currentTimeMillis() - lastLibrary > 2 * 3_600_000L) { lastLibrary = System.currentTimeMillis(); refreshLibrary() }
         Thread.sleep(10 * 60_000L)
     }
 }
@@ -156,7 +157,7 @@ private fun matchesRound() {
         val list = runCatching { channelsFor(e, channels) }.getOrNull() ?: continue
         val a = JSONArray()
         list.filter { it.channel.categoryId != Addons.CATEGORY }.forEach { x ->
-            val r = JSONObject().put("id", x.channel.id).put("why", x.why)
+            val r = JSONObject().put("id", x.channel.id).put("why", x.why).put("name", x.channel.name)
             x.programme?.let { p -> r.put("title", p.title).put("start", p.start).put("stop", p.stop) }
             a.put(r); rows++
         }

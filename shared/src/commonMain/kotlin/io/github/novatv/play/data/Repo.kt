@@ -88,10 +88,13 @@ class Repo(val store: Store, val epg: Epg) {
     val catalog = CatalogRepository(scope, _state, store, afterLoad = { force -> loadGuide(force) }, onLibraryChanged = { matcher = null },
         onSynced = { id, at, error -> store.recordSync(id, at, error) },
         // Playlists saved before update times were kept: their saved copy's date stands in.
-        onCached = { id, at -> if (store.syncedAt(id) == null) store.recordSync(id, at, null) })
+        onCached = { id, at -> if (store.syncedAt(id) == null) store.recordSync(id, at, null) },
+        snapshotRead = { Snapshot.read(it) }, snapshotWrite = { id, lib -> Snapshot.write(id, lib, store) })
 
     /** The Sports feed lives in its own repository; these keep the screens' calls as they were. */
-    val sportsRepo = SportsRepository(scope)
+    val sportsRepo = SportsRepository(scope,
+        loadSaved = { runCatching { okio.FileSystem.SYSTEM.read(io.github.novatv.play.platform.dataDir() / "sports.json") { readUtf8() } }.getOrNull() },
+        save = { text -> okio.FileSystem.SYSTEM.write(io.github.novatv.play.platform.dataDir() / "sports.json") { writeUtf8(text) } })
     val sports: StateFlow<SportsRepository.SportsState> get() = sportsRepo.state
 
     val provider: Provider? get() = catalog.provider
@@ -100,8 +103,10 @@ class Repo(val store: Store, val epg: Epg) {
     fun start() {
         wakeServers()
         store.addSportsGuides()
-        epg.loadIndex()
         catalog.initialSource()?.let { open(it, force = false) }
+        // The guide's channel index read behind the opening (it held the main thread ~0.6 s on a Fire TV); screens
+        // showing programmes refresh once it's in.
+        scope.launch { epg.loadIndex(); _state.update { it.copy(epgVersion = it.epgVersion + 1) } }
     }
 
     /** Opens [src]: the cached library at once, then a refresh when the cache is older than [maxAgeMs] or [force]. */

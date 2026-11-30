@@ -21,6 +21,8 @@ interface SourceList {
 /** Loaded libraries kept on disk per playlist, with when each was saved. */
 interface LibraryStore {
     fun read(sourceId: String): Pair<Library, Long>?
+    /** As [read], with the channels handed over first (as soon as they're read). */
+    fun read(sourceId: String, channels: (Library) -> Unit): Pair<Library, Long>? = read(sourceId)
     fun write(sourceId: String, lib: Library)
     fun delete(sourceId: String)
     /** Saves a part-loaded library ([Provider.loadStaged]); its time is the negative stage. */
@@ -30,6 +32,7 @@ interface LibraryStore {
 /** [LibraryCache] files in the app's data folder. */
 object FileLibraryStore : LibraryStore {
     override fun read(sourceId: String) = LibraryCache.read(LibraryCache.file(dataDir(), sourceId))
+    override fun read(sourceId: String, channels: (Library) -> Unit) = LibraryCache.read(LibraryCache.file(dataDir(), sourceId), channels)
     override fun write(sourceId: String, lib: Library) = LibraryCache.write(LibraryCache.file(dataDir(), sourceId), lib)
     override fun delete(sourceId: String) = LibraryCache.delete(LibraryCache.file(dataDir(), sourceId))
     override fun writePartial(sourceId: String, lib: Library, stage: Int) = LibraryCache.writePartial(LibraryCache.file(dataDir(), sourceId), lib, stage)
@@ -58,6 +61,9 @@ class CatalogRepository(
     private val onSynced: (sourceId: String, at: Long, error: String?) -> Unit = { _, _, _ -> },
     /** Called with when the saved copy of a playlist was written, each time it is read. */
     private val onCached: (sourceId: String, savedAt: Long) -> Unit = { _, _ -> },
+    /** The start-up snapshot ([Snapshot]): read first when a playlist opens, written once its full library is in. */
+    private val snapshotRead: (sourceId: String) -> Library? = { null },
+    private val snapshotWrite: (sourceId: String, lib: Library) -> Unit = { _, _ -> },
 ) {
     @Volatile var provider: Provider? = null
         private set
@@ -77,7 +83,18 @@ class CatalogRepository(
         loadJob?.cancel()
         state.update { Repo.LibState(source = src, epgVersion = it.epgVersion) }
         return scope.launch {
-            val cached = cache.read(src.id)
+            // The start-up snapshot on screen at once (what Home and Live TV show first); the full saved copy, read
+            // next, replaces it: channels as soon as they're read (the snapshot's films and series kept meanwhile).
+            val snap = runCatching { snapshotRead(src.id) }.getOrNull()
+            if (snap != null) state.update { it.copy(lib = snap, index = LibIndex(snap)) }
+            else state.update { it.copy(status = "Opening ${src.name}") }
+            val cached = cache.read(src.id) { chans ->
+                val shown = if (snap == null) chans else chans.copy(movies = snap.movies, series = snap.series)
+                state.update { it.copy(lib = shown, index = LibIndex(shown)) }
+            }
+            state.update { it.copy(status = "") }
+            // Saved again for the next start, half a minute in (sorting a big library is work the opening needn't share).
+            cached?.takeIf { it.second >= 0 }?.first?.let { full -> scope.launch { kotlinx.coroutines.delay(30_000L); snapshotWrite(src.id, full) } }
             // A part-loaded copy (the last load was cut short) shows at once, and the load carries on from it.
             val partial = cached?.takeIf { it.second < 0 }?.first
             if (cached != null) { onCached(src.id, maxOf(0L, cached.second)); state.update { it.copy(lib = cached.first, index = LibIndex(cached.first)) } }
@@ -93,6 +110,7 @@ class CatalogRepository(
                         if (stage == 1 && state.value.lib.channels.isEmpty()) state.update { it.copy(lib = part, index = LibIndex(part)) }
                     }
                     cache.write(src.id, lib)
+                    snapshotWrite(src.id, lib)
                     onSynced(src.id, clock(), null)
                     onLibraryChanged()
                     val idx = LibIndex(lib)
@@ -123,6 +141,7 @@ class CatalogRepository(
         return try {
             val lib = p.loadStaged({ }, null) { part, stage -> cache.writePartial(src.id, part, stage) }
             cache.write(src.id, lib)
+            snapshotWrite(src.id, lib)
             onSynced(src.id, clock(), null)
             if (state.value.source?.id == src.id) {
                 onLibraryChanged()

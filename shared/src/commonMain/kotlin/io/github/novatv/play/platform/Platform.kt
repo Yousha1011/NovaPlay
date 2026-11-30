@@ -53,6 +53,8 @@ interface Host {
     /** Keeps a snapshot of the settings where it survives reinstalling the app (the iPhone's Keychain). */
     fun saveBackup(json: String) {}
     fun restoreBackup(): String? = null
+    /** The screen's own density (Android's dp scale), where the app draws at another scale: 0 where it doesn't. */
+    val systemDensity: Float get() = 0f
     /** This device's address for push messages (the Android phone app, once Firebase gives one); null: none. */
     val pushToken: String? get() = null
     /** Shows game notifications at set times (the phone apps); null hides the notification settings. */

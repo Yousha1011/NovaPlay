@@ -11,6 +11,7 @@ import okio.ByteString.Companion.encodeUtf8
 import okio.FileSystem
 import okio.buffer
 import okio.use
+import kotlinx.coroutines.launch
 
 /**
  * Your NovaPlay server (the addon whose link ends ".../k/<key>/manifest.json"): it runs NovaPlay's own code with your
@@ -47,7 +48,7 @@ object NovaServer {
 
     // ---------- games ----------
 
-    private class Row(val id: String, val why: String, val title: String?, val start: Long, val stop: Long)
+    private class Row(val id: String, val why: String, val title: String?, val start: Long, val stop: Long, val name: String?)
     @kotlin.concurrent.Volatile private var games: Pair<Long, Map<String, List<Row>>>? = null
 
     /**
@@ -57,25 +58,53 @@ object NovaServer {
     fun forMatch(e: SportEvent): List<Airing>? {
         val st = App.repo.state.value
         if (!mirrors(st.source)) return null
-        val all = games?.takeIf { nowMs() - it.first < 180_000L }?.second ?: runCatching { readGames() }
-            .onFailure { logW("server games", it) }.getOrNull()?.also { games = nowMs() to it } ?: return null
+        val all = games?.takeIf { nowMs() - it.first < 180_000L }?.second
+            // The first match page after opening: the copy kept from last time at once, a fresh one fetched behind it.
+            ?: (if (games == null) savedGames()?.also { games = (nowMs() - 150_000L) to it; refreshGamesLater() } else null)
+            ?: runCatching { readGames() }.onFailure { logW("server games", it) }.getOrNull()?.also { games = nowMs() to it } ?: return null
         val rows = all[e.id] ?: return null
         val byId = channelsById(st.lib.channels)
         return rows.mapNotNull { r ->
             val c = byId[r.id] ?: return@mapNotNull null
+            // A feed found by its name ("ESPN+ 313 | Elche vs. Atlético Madrid") that this device knows by another name
+            // now: the provider reused the channel for another game since.
+            if (r.why == "Match feed" && r.name != null && r.name != c.name) return@mapNotNull null
             val p = r.title?.let { Programme(App.repo.channelKey(c), r.start, r.stop, it, null, null) }
             Airing(c, p, r.why)
         }
     }
 
+    private val savedFile get() = io.github.novatv.play.platform.cacheDir() / "server_matches.json"
+
+    /** The server's lists as last fetched, kept on the device (a day at most). */
+    private fun savedGames(): Map<String, List<Row>>? = runCatching {
+        val fs = FileSystem.SYSTEM
+        val at = fs.metadata(savedFile).lastModifiedAtMillis ?: return null
+        if (nowMs() - at > 86_400_000L) return null
+        parseGames(fs.read(savedFile) { readUtf8() })
+    }.getOrNull()
+
+    private fun refreshGamesLater() {
+        kotlinx.coroutines.CoroutineScope(io.github.novatv.play.platform.IO).launch {
+            runCatching { readGames() }.getOrNull()?.let { games = nowMs() to it }
+        }
+    }
+
     private fun readGames(): Map<String, List<Row>> {
         val b = base() ?: return emptyMap()
-        val g = JSONObject(Http.get("$b/matches.json")).optJSONObject("games") ?: return emptyMap()
+        val text = Http.get("$b/matches.json")
+        runCatching { FileSystem.SYSTEM.write(savedFile) { writeUtf8(text) } }
+        return parseGames(text)
+    }
+
+    private fun parseGames(text: String): Map<String, List<Row>> {
+        val g = JSONObject(text).optJSONObject("games") ?: return emptyMap()
         val out = HashMap<String, List<Row>>()
         for (k in g.keys()) {
             val a: JSONArray = g.optJSONArray(k) ?: continue
             out[k] = (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { r ->
-                Row(r.optString("id"), r.optString("why"), r.optString("title").ifBlank { null }, r.optLong("start"), r.optLong("stop"))
+                Row(r.optString("id"), r.optString("why"), r.optString("title").ifBlank { null }, r.optLong("start"), r.optLong("stop"),
+                    r.optString("name").ifBlank { null })
             }
         }
         return out
