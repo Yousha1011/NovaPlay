@@ -355,7 +355,7 @@ fun MatchPage(nav: Nav, start: SportEvent) {
         // The server's list already has every version and the channels addons name.
         if (withContext(IO) { runCatching { io.github.novatv.play.data.NovaServer.forMatch(e) }.getOrNull() } != null) return@produceState
         value = withContext(IO) {
-            runCatching { io.github.novatv.play.data.ChannelVersions.forMatch(found, fromAddons, App.repo.state.value.lib.channels) }.getOrDefault(found)
+            runCatching { io.github.novatv.play.data.ChannelVersions.forMatch(found, fromAddons, App.repo.state.value.lib.channels, e) }.getOrDefault(found)
         }
     }
     Pushed(nav) {

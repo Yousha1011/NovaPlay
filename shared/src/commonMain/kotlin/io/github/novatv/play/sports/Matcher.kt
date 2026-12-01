@@ -146,13 +146,6 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
         return progs.none { gameWords(ev).any { w -> Epg.norm(it.title).contains(w) } }
     }
 
-    /** Words that name [ev] in a listing: each side's name (its longer words), the short names, and the competition. */
-    private fun gameWords(ev: SportEvent): List<String> =
-        (listOfNotNull(ev.home?.name, ev.home?.short, ev.away?.name, ev.away?.short, ev.league.name) + ev.title.split(" v ", " vs ", " - ", " @ "))
-            .flatMap { it.split(' ', '-', '.') }.map { Epg.norm(it) }.filter { it.length >= 4 && it !in genericWords }.distinct()
-
-    private val genericWords = setOf("united", "city", "club", "real", "sporting", "athletic", "league", "football", "calcio", "town", "county", "rovers")
-
     /**
      * Games of [league] the guide lists by the competition's name alone ("UEFA Champions League", "Champions League"),
      * between [from] and [to]: one per kick-off, with the channels showing it. Kick-offs where a match [known] for this
@@ -267,6 +260,31 @@ class Matcher(private val epg: Epg, all: List<Channel>) {
     companion object {
         /** Why an airing is listed when you picked the channel yourself. */
         const val PICKED = "Your pick"
+
+        /** Words that name [ev] in a listing: each side's name (its longer words), the short names, and the competition. */
+        fun gameWords(ev: SportEvent): List<String> =
+            (listOfNotNull(ev.home?.name, ev.home?.short, ev.away?.name, ev.away?.short, ev.league.name) + ev.title.split(" v ", " vs ", " - ", " @ "))
+                .flatMap { it.split(' ', '-', '.') }.map { Epg.norm(it) }.filter { it.length >= 4 && it !in genericWords }.distinct()
+
+        private val genericWords = setOf("united", "city", "club", "real", "sporting", "athletic", "league", "football", "calcio", "town", "county", "rovers")
+
+        /**
+         * "Watch on your channels" in the order you asked for: 24/7 channels first ("UK: DAZN HD"), then club and
+         * league channels (named after a side or the competition: "UK: SERIE A - ATALANTA 4K"), then event feeds (one
+         * game each: "GB: DAZN PPV 23"). Your own picks stay on top; the order within each group (your country's
+         * channels first) is kept. Event feeds are told apart by name: their names carry the game itself.
+         */
+        fun channelOrder(list: List<Airing>, ev: SportEvent): List<Airing> {
+            val words = gameWords(ev)
+            val league = Epg.norm(ev.league.name)
+            fun rank(a: Airing): Int {
+                if (a.why == PICKED) return -1
+                if (a.why == "Match feed") return 2
+                val n = Epg.norm(a.channel.name)
+                return if ((league.length >= 4 && n.contains(league)) || words.any { n.contains(it) }) 1 else 0
+            }
+            return list.sortedBy(::rank)
+        }
         /** Lower case without accents: "Çorum" and "corum", "Göztepe" and "goztepe" match. */
         fun fold(s: String): String = io.github.novatv.play.platform.foldAccents(s)
 

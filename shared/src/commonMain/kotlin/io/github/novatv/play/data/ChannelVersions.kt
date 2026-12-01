@@ -141,8 +141,9 @@ object ChannelVersions {
     }
 
     /** "Watch on your channels": the guide's channels, then those addons name, with all their versions. Blocking. */
-    fun forMatch(airings: List<Airing>, addonStreams: List<Airing>, all: List<Channel>): List<Airing> {
+    fun forMatch(airings: List<Airing>, addonStreams: List<Airing>, all: List<Channel>, ev: io.github.novatv.play.sports.SportEvent? = null): List<Airing> {
         val named = namedByAddons(addonStreams, all).filter { n -> airings.none { HdTwin.core(it.channel.name) == HdTwin.core(n.channel.name) } }
-        return expand(airings + named, all)
+        val list = expand(airings + named, all)
+        return if (ev == null) list else io.github.novatv.play.sports.Matcher.channelOrder(list, ev)
     }
 }

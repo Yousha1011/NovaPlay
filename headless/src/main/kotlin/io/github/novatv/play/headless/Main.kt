@@ -178,5 +178,5 @@ private fun channelsFor(e: SportEvent, channels: List<io.github.novatv.play.data
     val fromAddons = Addons.forMatch(e).flatMap { ev ->
         runCatching { Addons.streams(ev) }.getOrDefault(emptyList()).map { s -> Airing(Addons.channel(ev, s, n++), null, ev.title) }
     }
-    ChannelVersions.forMatch(found, fromAddons, channels)
+    ChannelVersions.forMatch(found, fromAddons, channels, e)
 }
