@@ -15,8 +15,11 @@ import io.github.novatv.play.platform.locked
  * your channels", with the addon's streams. Nothing is built in: the user adds the addons they choose.
  */
 object Addons {
-    /** An addon as added: its manifest address, its name and its live TV catalogs (id, name). */
-    data class Addon(val manifest: String, val name: String, val logo: String?, val catalogs: List<Pair<String, String>>) {
+    /**
+     * An addon as added: its manifest address, its name and its live catalogs (id, name), of Stremio type [type]: "tv"
+     * for most, "sports" for some (Nebula Sports).
+     */
+    data class Addon(val manifest: String, val name: String, val logo: String?, val catalogs: List<Pair<String, String>>, val type: String = "tv") {
         /** The address the addon's resources hang off: the manifest's, without "/manifest.json". */
         val base: String get() = manifest.substringBefore("?").removeSuffix("/manifest.json").trimEnd('/')
     }
@@ -38,25 +41,39 @@ object Addons {
     fun add(url: String): Addon {
         val manifest = url.trim().replaceFirst(Regex("^stremio://", RegexOption.IGNORE_CASE), "https://")
             .let { if (it.endsWith("manifest.json") || it.contains("/manifest.json?")) it else it.trimEnd('/') + "/manifest.json" }
-        val o = JSONObject(Http.get(manifest))
-        val tv = o.optJSONArray("catalogs")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
-            .filter { it.optString("type") == "tv" }
-            .map { it.optString("id") to it.optString("name").ifBlank { it.optString("id") } }
-        val addon = Addon(manifest, o.optString("name").ifBlank { manifest.substringAfter("://").substringBefore('/') }, o.optString("logo").ifBlank { null }, tv)
+        val addon = manifestOf(manifest)
         save(list().filterNot { it.manifest == manifest } + addon)
         clearCache(); found.clear()
         return addon
+    }
+
+    /** Reads every addon's manifest again and keeps its current catalogs; one that can't be read keeps what it had. */
+    private fun rereadManifests() {
+        val now = list()
+        val fresh = now.map { a -> runCatching { manifestOf(a.manifest) }.getOrNull() ?: a }
+        if (fresh != now) save(fresh)
+    }
+
+    /** The addon at [manifest] as its manifest describes it now. */
+    private fun manifestOf(manifest: String): Addon {
+        val o = JSONObject(Http.get(manifest))
+        val all = o.optJSONArray("catalogs")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        // Live TV catalogs; an addon without any may list its games as "sports" instead.
+        val type = if (all.any { it.optString("type") == "tv" }) "tv" else "sports"
+        val tv = all.filter { it.optString("type") == type }
+            .map { it.optString("id") to it.optString("name").ifBlank { it.optString("id") } }
+        return Addon(manifest, o.optString("name").ifBlank { manifest.substringAfter("://").substringBefore('/') }, o.optString("logo").ifBlank { null }, tv, type)
     }
 
     fun remove(a: Addon) { save(list().filterNot { it.manifest == a.manifest }); clearCache(); found.clear() }
 
     private fun save(l: List<Addon>) { App().addons = l.map { toJson(it).toString() } }
 
-    private fun toJson(a: Addon) = JSONObject().put("m", a.manifest).put("n", a.name).put("l", a.logo ?: "")
+    private fun toJson(a: Addon) = JSONObject().put("m", a.manifest).put("n", a.name).put("l", a.logo ?: "").put("t", a.type)
         .put("c", JSONArray().also { arr -> a.catalogs.forEach { (id, n) -> arr.put(JSONObject().put("i", id).put("n", n)) } })
 
     private fun fromJson(o: JSONObject) = Addon(o.optString("m"), o.optString("n"), o.optString("l").ifBlank { null },
-        o.optJSONArray("c")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("i") to it.optString("n") } }.orEmpty())
+        o.optJSONArray("c")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("i") to it.optString("n") } }.orEmpty(), o.optString("t").ifBlank { "tv" })
 
     private fun App() = io.github.novatv.play.App.store
 
@@ -107,8 +124,10 @@ object Addons {
      * device, so a match's page has them the moment it opens. Each catalog that fails keeps what it had.
      */
     fun refresh() {
+        if (list().isEmpty()) return
+        // Each addon's catalog list again: an addon (your NovaPlay server's especially) gains and loses catalogs.
+        rereadManifests()
         val addons = list()
-        if (addons.isEmpty()) return
         load()
         val t0 = nowMs()
         val evs = addons.flatMap { a ->
@@ -188,7 +207,7 @@ object Addons {
     }
 
     private fun catalog(a: Addon, id: String, name: String): List<Event> {
-        val metas = JSONObject(Http.get("${a.base}/catalog/tv/${encode(id)}.json")).optJSONArray("metas") ?: return emptyList()
+        val metas = JSONObject(Http.get("${a.base}/catalog/${a.type}/${encode(id)}.json")).optJSONArray("metas") ?: return emptyList()
         return (0 until metas.length()).mapNotNull { metas.optJSONObject(it) }.mapNotNull { m ->
             val title = clean(m.optString("name"))
             val sides = sides(title)
@@ -209,7 +228,7 @@ object Addons {
 
     /** The streams an addon offers for [ev]: its own address and headers each; donation and info rows left out. */
     fun streams(ev: Event): List<Stream> {
-        val arr = JSONObject(Http.get("${ev.addon.base}/stream/tv/${encode(ev.id)}.json")).optJSONArray("streams") ?: return emptyList()
+        val arr = JSONObject(Http.get("${ev.addon.base}/stream/${ev.addon.type}/${encode(ev.id)}.json")).optJSONArray("streams") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }.mapNotNull { s ->
             val url = s.optString("url").ifBlank { return@mapNotNull null }
             val headers = LinkedHashMap<String, String>()

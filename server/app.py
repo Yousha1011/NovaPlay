@@ -376,6 +376,8 @@ def build_guide():
 
 # The addon this server presents (its catalogs mirror your addons' event catalogs) and what it last read.
 addon_view = {"manifest": None, "catalogs": {}, "routes": {}}
+# Each addon's Stremio type for its live catalogs and streams ("tv", or "sports"), by its place in ADDONS.
+addon_kinds = {}
 stream_cache = {}  # "a<i>~<event id>" -> (when, streams)
 STREAM_KEEP = 10 * 60
 MATCH = re.compile(r"\s(vs\.?|v|x|@|-|–)\s", re.I)
@@ -392,13 +394,16 @@ def base_of(manifest):
 def read_addon(i, manifest):
     """One addon's event catalogs: (manifest name, [(catalog id, name, metas)])."""
     m = get_json(manifest, 60)
-    tv = [c for c in m.get("catalogs", []) if c.get("type") == "tv"]
+    # Live TV catalogs; an addon without any may list its games as "sports" instead (Nebula Sports).
+    kind = "tv" if any(c.get("type") == "tv" for c in m.get("catalogs", [])) else "sports"
+    addon_kinds[i] = kind
+    tv = [c for c in m.get("catalogs", []) if c.get("type") == kind]
     events = [c for c in tv if "event" in (c.get("id", "") + c.get("name", "")).lower()] or tv
     out = []
     for c in events:
         try:
             cid = c["id"]
-            metas = get_json(f"{base_of(manifest)}/catalog/tv/{urllib.parse.quote(cid, safe='')}.json", 60).get("metas", [])
+            metas = get_json(f"{base_of(manifest)}/catalog/{kind}/{urllib.parse.quote(cid, safe='')}.json", 60).get("metas", [])
             slim = []
             for meta in metas:
                 name = meta.get("name") or ""
@@ -481,7 +486,8 @@ def streams_for(sid):
     if not base:
         return []
     try:
-        streams = get_json(f"{base}/stream/tv/{urllib.parse.quote(m.group(2), safe='')}.json", 30).get("streams", [])
+        kind = addon_kinds.get(int(m.group(1)), "tv")
+        streams = get_json(f"{base}/stream/{kind}/{urllib.parse.quote(m.group(2), safe='')}.json", 30).get("streams", [])
     except Exception:
         return hit[1] if hit else []
     stream_cache[sid] = (time.time(), streams)
