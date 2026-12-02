@@ -155,7 +155,7 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
         case "HIGH": a[kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String] = 72
         default: break
         }
-        return AVTextStyleRule.textStyleRules(from: [a]) ?? []
+        return AVTextStyleRule.textStyleRules(fromPropertyList: [a]) ?? []
     }
 
     init(request: PlayRequest) {

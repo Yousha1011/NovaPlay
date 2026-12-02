@@ -420,14 +420,15 @@ def build_addons():
     t0 = time.time()
     try:
         links = addon_links()
-        results = {}
+        results, errors = {}, {}
         with ThreadPoolExecutor(4) as pool:
             futures = {i: pool.submit(read_addon, i, link) for i, link in enumerate(links)}
             for i, f in futures.items():
                 try:
                     results[i] = f.result()
                 except Exception as e:
-                    log(f"addon {i} failed: {type(e).__name__}: {e}")
+                    errors[i] = f"{type(e).__name__}: {e}"[:300]
+                    log(f"addon {i} failed: {errors[i]}")
         old = addon_view["catalogs"]
         catalogs, manifest_cats, sources, logo = {}, [], [], None
         for i, link in enumerate(links):
@@ -437,7 +438,9 @@ def build_addons():
                     if cid.startswith(f"a{i}~"):
                         catalogs[cid] = cat
                         manifest_cats.append({"type": "tv", "id": cid, "name": cat["name"]})
-                sources.append({"addon": i + 1, "error": "kept last good list"})
+                # Its address with any key or token left out, so the status page can say which one it is.
+                host = urllib.parse.urlsplit(link).netloc
+                sources.append({"addon": i + 1, "host": host, "error": errors.get(i, "failed"), "kept": "last good list"})
                 continue
             name, alogo, cats = results[i]
             logo = logo or alogo
