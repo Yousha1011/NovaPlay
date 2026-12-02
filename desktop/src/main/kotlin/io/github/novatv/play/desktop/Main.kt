@@ -61,17 +61,95 @@ object Desktop : Host {
         Vlc.release()
         kotlin.system.exitProcess(0)
     }
+
+    /** Game notifications while NovaPlay is open: at their times, plus score changes and results (see DesktopAlerts). */
+    override val alerter: io.github.novatv.play.data.GameAlerter get() = DesktopAlerts
+    /** Scores and final results come from NovaPlay itself while it is open, not from the server. */
+    override val liveAlerts: Boolean get() = true
+
+    /** The overnight update runs from a Windows scheduled task, which starts NovaPlay with --overnight. */
+    override val backgroundSync = true
+    override fun scheduleOvernight(enabled: Boolean, hour: Int) {
+        Thread({ runCatching { Overnight.schedule(enabled, hour) } }, "overnight-schedule").apply { isDaemon = true }.start()
+    }
+    override fun runOvernightNow() {
+        Thread({ Overnight.run() }, "overnight-now").apply { isDaemon = true }.start()
+    }
 }
 
-/** Raised by a second launch of the app: the open window comes to the front instead of a new one opening. */
-private var wake by mutableStateOf(0)
+/**
+ * The overnight update on Windows: a daily scheduled task starts "NovaPlay.exe --overnight", which reads every playlist
+ * and the guide again with no window, then quits. While NovaPlay is open, it runs the update itself at that hour.
+ */
+internal object Overnight {
+    private const val TASK = "NovaPlay overnight update"
+
+    /** The installed NovaPlay.exe running now, or null (a development run under java.exe). */
+    private fun exe(): String? = ProcessHandle.current().info().command().orElse(null)
+        ?.takeIf { it.endsWith("NovaPlay.exe", ignoreCase = true) && java.io.File(it).isFile }
+
+    fun schedule(enabled: Boolean, hour: Int) {
+        val args = if (enabled) {
+            val exe = exe() ?: return
+            // The task's command: "C:\...\NovaPlay.exe" --overnight (its quotes escaped for schtasks' own parsing).
+            listOf("schtasks", "/Create", "/F", "/SC", "DAILY", "/ST", "%02d:00".format(hour.coerceIn(0, 23)), "/TN", TASK,
+                "/TR", "\\\"$exe\\\" --overnight")
+        } else listOf("schtasks", "/Delete", "/F", "/TN", TASK)
+        val p = ProcessBuilder(args).redirectErrorStream(true).start()
+        p.inputStream.readBytes()
+        p.waitFor(20, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    @Volatile private var running = false
+
+    /** Reads every playlist and the guide again; the result lands in Store.overnightLast. On the calling thread. */
+    fun run() {
+        if (running) return
+        running = true
+        val started = System.currentTimeMillis()
+        try {
+            kotlinx.coroutines.runBlocking {
+                App.repo.syncAll { App.store.overnightLast = "${io.github.novatv.play.platform.Time.dateTime(started)} · $it" }
+            }
+        } catch (e: Exception) {
+            App.store.overnightLast = "${io.github.novatv.play.platform.Time.dateTime(started)} · Failed: ${e.message ?: e::class.simpleName}"
+        } finally { running = false }
+    }
+
+    /** While the window is open: the update runs at the overnight hour itself (the scheduled task leaves it to us). */
+    fun watchWhileOpen() {
+        Thread({
+            var lastDay = -1
+            while (true) {
+                runCatching { Thread.sleep(60_000) }
+                runCatching {
+                    val now = java.time.LocalDateTime.now()
+                    if (App.store.overnightSync && now.hour == App.store.overnightHour && now.dayOfYear != lastDay) {
+                        lastDay = now.dayOfYear
+                        run()
+                    }
+                }
+            }
+        }, "overnight-open").apply { isDaemon = true }.start()
+    }
+
+    /** Whether a NovaPlay window is open now (it holds the single-instance port). Doesn't signal it. */
+    fun windowOpen(): Boolean = try {
+        java.net.ServerSocket(SINGLE_PORT, 5, java.net.InetAddress.getLoopbackAddress()).close(); false
+    } catch (e: java.io.IOException) { true }
+}
+
+internal const val SINGLE_PORT = 47123
+
+/** Raised by a second launch of the app (or a click on a notification): the open window comes to the front. */
+internal var wake by mutableStateOf(0)
 
 /**
  * Only one NovaPlay runs at a time. The first holds a local port; a later launch finds it taken, tells the first one
  * to show itself, and quits.
  */
 private fun firstInstance(): Boolean {
-    val port = 47123
+    val port = SINGLE_PORT
     return try {
         val server = java.net.ServerSocket(port, 5, java.net.InetAddress.getLoopbackAddress())
         Thread({ while (true) runCatching { server.accept().use { wake++ } } }, "single-instance").apply { isDaemon = true }.start()
@@ -82,7 +160,16 @@ private fun firstInstance(): Boolean {
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
+    // The scheduled overnight update: no window. An open NovaPlay runs it itself, so this one just leaves it be.
+    if ("--overnight" in args) {
+        if (Overnight.windowOpen()) return
+        runCatching {
+            App.start(Desktop)
+            Overnight.run()
+        }.onFailure { io.github.novatv.play.data.CrashLog.record(it, "Windows, overnight update") }
+        kotlin.system.exitProcess(0)
+    }
     // A test run (development only) runs beside an open NovaPlay with its own data, and never signals it.
     if (AutoTest.scenario == null && !firstInstance()) return
     val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -105,6 +192,12 @@ fun main() {
     Thread({ runCatching { Vlc.factory } }, "vlc-warmup").apply { isDaemon = true }.start()
     // Recordings scheduled before: armed again, or started / marked missed (Windows can't wake NovaPlay to record).
     Thread({ runCatching { DesktopRecorder.rearm() } }, "record-rearm").apply { isDaemon = true }.start()
+    if (AutoTest.scenario == null) {
+        // The scheduled task is set again at every start (NovaPlay.exe may have moved with an update).
+        Thread({ runCatching { if (App.store.overnightSync) Overnight.schedule(true, App.store.overnightHour) } }, "overnight-rearm").apply { isDaemon = true }.start()
+        Overnight.watchWhileOpen()
+        DesktopAlerts.start()
+    }
     application {
         val window = rememberWindowState(size = DpSize(1440.dp, 860.dp))
         var contentFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }

@@ -162,6 +162,9 @@ class Repo(val store: Store, val epg: Epg) {
         // Opening a playlist loads the guide after it (with the new guide list): a second, forced import on top would
         // read every guide twice, which a Fire TV Stick or iPhone just logged in can't afford.
         if ("extraEpg" in keys && !opened) reloadGuide()
+        // Personalization and notifications chosen on another device.
+        if ("clockFormat" in keys) io.github.novatv.play.platform.Time.use24h = store.clock24
+        if (keys.any { it.startsWith("alert") }) GameAlerts.update()
         _state.update { it.copy(epgVersion = it.epgVersion + 1) }
     }
 

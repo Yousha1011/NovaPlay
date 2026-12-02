@@ -37,13 +37,15 @@ object GameAlerts {
         }.distinctBy { it.id }
     }
 
-    /** The notifications for [events] from [now], as switched on ([before]: 30 minutes ahead, [start]: kick-off). */
-    fun plan(events: List<SportEvent>, now: Long, before: Boolean, start: Boolean): List<GameAlert> {
+    /** The notifications for [events] from [now], as switched on ([before]: [leadMin] minutes ahead, [start]: kick-off). */
+    fun plan(events: List<SportEvent>, now: Long, before: Boolean, start: Boolean, leadMin: Int = 30): List<GameAlert> {
         val out = ArrayList<GameAlert>()
+        val lead = leadMin * 60_000L
+        val ahead = if (leadMin == 60) "1 hour" else "$leadMin minutes"
         for (e in events.filter { it.state == State.PRE && it.start > now && it.start < now + AHEAD_MS }.sortedBy { it.start }) {
             val what = e.subtitle?.let { "${e.league.name} · $it" } ?: e.league.name
-            if (before && e.start - BEFORE_MS > now)
-                out += GameAlert("before:${e.id}", e.title, "Starts in 30 minutes · $what", e.start - BEFORE_MS, e.id)
+            if (before && e.start - lead > now)
+                out += GameAlert("before:${e.id}", e.title, "Starts in $ahead · $what", e.start - lead, e.id)
             if (start) out += GameAlert("start:${e.id}", e.title, "Starting now · $what", e.start, e.id)
         }
         return out.sortedBy { it.at }.take(MAX)
@@ -55,7 +57,7 @@ object GameAlerts {
         val s = App.store
         val mine = followed(events)
         val alerts = if (!s.alertsBefore && !s.alertsStart) emptyList()
-        else plan(mine, io.github.novatv.play.platform.nowMs(), s.alertsBefore, s.alertsStart)
+        else plan(mine, io.github.novatv.play.platform.nowMs(), s.alertsBefore, s.alertsStart, s.alertLeadMin)
         runCatching { alerter.replace(alerts) }.onFailure { io.github.novatv.play.platform.logW("game alerts", it) }
         App.host.pushToken?.let { token -> sendToServer(token, mine) }
     }

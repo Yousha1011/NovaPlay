@@ -325,7 +325,7 @@ fun PhoneDetail(nav: Nav, movie: Movie? = null, series: Series? = null) {
                 }
             } else if (!Tmdb.enabled) item {
                 Text("Add a TMDB key in Settings for trailers, ratings, reviews and cast.", style = P.small,
-                    modifier = Modifier.padding(16.dp).tap { nav.push(Route.Configurations) })
+                    modifier = Modifier.padding(16.dp).tap { nav.push(Route.SettingsPane("VOD")) })
             }
         }
         Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp).height(46.dp)) {

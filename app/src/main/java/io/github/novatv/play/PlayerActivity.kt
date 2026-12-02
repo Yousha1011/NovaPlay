@@ -156,6 +156,8 @@ class PlayerActivity : ComponentActivity() {
 
     /** One more screen in multi-view: its own player, channel and reconnecting. The first screen is [player]. */
     private inner class Slot(var ch: Channel) {
+        /** The game this screen's channel was picked for in Sports, if it was: changing the channel offers it first. */
+        var game: io.github.novatv.play.sports.SportEvent? = null
         /** The player on screen; replaced by [standby] when its stream is cut off. */
         var player by mutableStateOf(buildPlayer(light = true))
         /** The next stream, opened while the current one plays out what it has buffered after being cut off. */
@@ -191,6 +193,15 @@ class PlayerActivity : ComponentActivity() {
     private enum class PickSource { CHOOSE, LIVE, SPORTS, GAME }
     private var pickSource by mutableStateOf(PickSource.CHOOSE)
     private var pickGame by mutableStateOf<io.github.novatv.play.sports.SportEvent?>(null)
+    /** The first screen's game (see [Slot.game]). */
+    private var mainGame: io.github.novatv.play.sports.SportEvent? = null
+    /** The game's channels were opened straight from the chooser (its game button): BACK goes back there, not to the games. */
+    private var gameDirect = false
+    /** Competitions folded away in the Sports picker. */
+    private val foldedComps = androidx.compose.runtime.mutableStateListOf<String>()
+
+    /** The game screen [i]'s channel was picked for, if any. */
+    private fun gameOf(i: Int) = if (i == 0) mainGame else extra.getOrNull(i - 1)?.game
     /** The first screen plays the HD version of its 4K channel. */
     private var mainHd by mutableStateOf(false)
     /** The multi-view action bar (TV: OK opens it; phones: always shown). */
@@ -407,14 +418,19 @@ class PlayerActivity : ComponentActivity() {
 
     /** A channel chosen in the picker goes on screen [pickFor], or on a new screen. */
     private fun pickChannel(ch: Channel) {
-        picking = false; showList = false; pickSource = PickSource.CHOOSE; pickGame = null
-        if (pickFor < 0) addScreen(ch) else setScreen(pickFor, ch)
+        val game = if (pickSource == PickSource.GAME) pickGame else null
+        picking = false; showList = false; pickSource = PickSource.CHOOSE; pickGame = null; gameDirect = false
+        if (pickFor < 0) { addScreen(ch); extra.lastOrNull()?.game = game }
+        else {
+            setScreen(pickFor, ch)
+            if (pickFor == 0) mainGame = game else extra.getOrNull(pickFor - 1)?.game = game
+        }
     }
 
     /** Back in the picker: one step up, then closed. */
     private fun pickBack() {
         when (pickSource) {
-            PickSource.GAME -> { pickSource = PickSource.SPORTS; pickGame = null }
+            PickSource.GAME -> { pickSource = if (gameDirect) PickSource.CHOOSE else PickSource.SPORTS; pickGame = null; gameDirect = false }
             PickSource.SPORTS, PickSource.LIVE -> { pickSource = PickSource.CHOOSE; showList = false }
             PickSource.CHOOSE -> { picking = false; showList = false }
         }
@@ -580,6 +596,7 @@ class PlayerActivity : ComponentActivity() {
             val next = extra.removeAt(0)
             next.release()
             putMain(next.ch)
+            mainGame = next.game
         } else extra.removeAt(i - 1).release()
         useView(minOf(active, extra.size))
     }
@@ -587,6 +604,7 @@ class PlayerActivity : ComponentActivity() {
     /** Leaves multi-view, keeping screen [keep] full screen. */
     private fun endMulti(keep: Int) {
         val ch = chOf(keep)
+        mainGame = gameOf(keep)
         for (slot in extra) slot.release()
         extra.clear()
         picking = false; multiMenu = false
@@ -1201,8 +1219,12 @@ class PlayerActivity : ComponentActivity() {
                 Spacer(Modifier.height(6.dp))
                 Text("Pick a channel, or a game and the channel showing it", style = T.small)
                 Spacer(Modifier.height(24.dp))
+                // A screen showing a game picked in Sports: that game's channels first, for another channel of it.
+                val game = if (pickFor >= 0) gameOf(pickFor) else null
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    io.github.novatv.play.ui.Pill("Live TV", icon = I.LiveTv, primary = true, modifier = Modifier.focusRequester(first),
+                    if (game != null) io.github.novatv.play.ui.Pill(game.title, icon = I.SportsSoccer, primary = true, modifier = Modifier.focusRequester(first),
+                        onClick = { pickGame = game; gameDirect = true; pickSource = PickSource.GAME })
+                    io.github.novatv.play.ui.Pill("Live TV", icon = I.LiveTv, primary = game == null, modifier = if (game == null) Modifier.focusRequester(first) else Modifier,
                         onClick = { pickSource = PickSource.LIVE; showList = true })
                     io.github.novatv.play.ui.Pill("Sports", icon = I.SportsSoccer, onClick = { pickSource = PickSource.SPORTS })
                 }
@@ -1230,9 +1252,25 @@ class PlayerActivity : ComponentActivity() {
                 LaunchedEffect(games.isEmpty()) { if (games.isNotEmpty()) focusFirst() }
                 Text("Pick a game", style = T.h2, modifier = Modifier.padding(start = 6.dp, bottom = 8.dp))
                 if (games.isEmpty()) Text(if (sports.loading) "Loading games…" else "No games on now or in the next 12 hours", style = T.small, modifier = Modifier.padding(6.dp))
+                // By sport and competition, as the Sports tab lists them; a competition's heading folds it away.
+                val groups = remember(games) { io.github.novatv.play.sports.MySports.grouped(games) }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(games, key = { _, g -> g.id }) { i, g ->
-                        Tile({ pickGame = g; pickSource = PickSource.GAME }, Modifier.fillMaxWidth().height(70.dp).let { if (i == 0) it.focusRequester(focus) else it },
+                  groups.forEachIndexed { si, sg ->
+                   sg.comps.forEachIndexed { ci, comp ->
+                    val key = "${sg.sport.name}|${comp.name}"
+                    val folded = key in foldedComps
+                    item(key = "h:$key") {
+                        Tile({ if (folded) foldedComps.remove(key) else foldedComps.add(key) },
+                            Modifier.fillMaxWidth().height(44.dp).let { if (si == 0 && ci == 0) it.focusRequester(focus) else it },
+                            shape = RoundedCornerShape(10.dp), scale = 1.0f, color = C.accent.copy(alpha = 0.10f)) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(comp.name, style = T.body.copy(color = C.accent), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text("${comp.games.size}  ${if (folded) "▸" else "▾"}", style = T.small)
+                            }
+                        }
+                    }
+                    if (!folded) itemsIndexed(comp.games, key = { _, g -> g.id }) { _, g ->
+                        Tile({ pickGame = g; pickSource = PickSource.GAME }, Modifier.fillMaxWidth().height(70.dp),
                             shape = RoundedCornerShape(10.dp), scale = 1.02f, color = Color.Transparent) {
                             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
                                 Text(g.title, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1241,6 +1279,8 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     }
+                   }
+                  }
                 }
             } else {
                 val epg = App.repo.state.collectAsState().value.epgVersion

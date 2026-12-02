@@ -23,6 +23,17 @@ class GameAlertsTest {
         assertTrue(a[1].body.startsWith("Starting now"))
     }
 
+    @Test fun chosenLead() {
+        val now = 1_000_000_000_000L
+        val g = listOf(game("1", now + 2 * 3_600_000L))
+        val hour = GameAlerts.plan(g, now, before = true, start = false, leadMin = 60).single()
+        assertEquals(now + 60 * 60_000L, hour.at)
+        assertTrue(hour.body.startsWith("Starts in 1 hour"))
+        val quarter = GameAlerts.plan(g, now, before = true, start = false, leadMin = 15).single()
+        assertEquals(now + 105 * 60_000L, quarter.at)
+        assertTrue(quarter.body.startsWith("Starts in 15 minutes"))
+    }
+
     @Test fun switchesAndLimits() {
         val now = 1_000_000_000_000L
         val games = listOf(

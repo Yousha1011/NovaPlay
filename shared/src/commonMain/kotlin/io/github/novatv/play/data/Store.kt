@@ -197,6 +197,11 @@ class Store(private val sp: Prefs = Prefs()) : SourceList {
         set(v) { ps("tmdbKey", v.trim()) }
 
     /** The iPhone app's colour theme (an id from the theme list). */
+    /** The TV's or PC's theme: "classic" (the big-screen look) or a phone theme's id. This device's own choice. */
+    var bigTheme: String
+        get() = sp.getString("bigTheme", "classic") ?: "classic"
+        set(v) { sp.putString("bigTheme", v) }
+
     var phoneTheme: String
         get() = sp.getString("phoneTheme", "graphite") ?: "graphite"
         set(v) { ps("phoneTheme", v) }
@@ -212,13 +217,21 @@ class Store(private val sp: Prefs = Prefs()) : SourceList {
         searchHistory = listOf(t) + searchHistory.filterNot { it.equals(t, ignoreCase = true) }
     }
 
-    /** Game notifications (Settings > Notifications): 30 minutes before a followed game, and when it starts. */
+    /**
+     * Game notifications (Settings > Notifications), kept with the account so every device shows the same choice:
+     * [alertLeadMin] minutes before a followed game ([alertsBefore]), and when it starts ([alertsStart]). Kept as
+     * text under new names (sync carries text; earlier versions kept on/off values under "alertsBefore"/"alertsStart").
+     */
     var alertsBefore: Boolean
-        get() = sp.getBoolean("alertsBefore", true)
-        set(v) { sp.putBoolean("alertsBefore", v) }
+        get() = sp.getString("alertBeforeOn", null)?.let { it == "1" } ?: sp.getBoolean("alertsBefore", true)
+        set(v) { ps("alertBeforeOn", if (v) "1" else "0") }
     var alertsStart: Boolean
-        get() = sp.getBoolean("alertsStart", true)
-        set(v) { sp.putBoolean("alertsStart", v) }
+        get() = sp.getString("alertStartOn", null)?.let { it == "1" } ?: sp.getBoolean("alertsStart", true)
+        set(v) { ps("alertStartOn", if (v) "1" else "0") }
+    /** How long before kick-off the first notification comes: 15, 30, 45 or 60 minutes. */
+    var alertLeadMin: Int
+        get() = sp.getString("alertLeadMin", null)?.toIntOrNull()?.takeIf { it in ALERT_LEADS } ?: 30
+        set(v) { ps("alertLeadMin", "$v") }
 
     /** Pushed by the NovaPlay server (Android): important score changes, and the final result. */
     var alertsScore: Boolean
@@ -282,9 +295,10 @@ class Store(private val sp: Prefs = Prefs()) : SourceList {
         set(v) { sp.putInt("bufferMs", v) }
 
     /** Times as 20:05 (true) or 8:05 PM. */
+    /** Kept with the account as "24" or "12" ("clockFormat"); earlier versions kept an on/off value under "clock24". */
     var clock24: Boolean
-        get() = sp.getBoolean("clock24", true)
-        set(v) { sp.putBoolean("clock24", v); io.github.novatv.play.platform.Time.use24h = v }
+        get() = sp.getString("clockFormat", null)?.let { it != "12" } ?: sp.getBoolean("clock24", true)
+        set(v) { ps("clockFormat", if (v) "24" else "12"); io.github.novatv.play.platform.Time.use24h = v }
 
     /** Channel numbers and logos in the Live TV list and the Guide. */
     var showChannelNumbers: Boolean
@@ -462,7 +476,8 @@ class Store(private val sp: Prefs = Prefs()) : SourceList {
 
     /** Playlists (with their logins), guides, favourites, Sports picks and keys. */
     private val backedUp = setOf("sources", "active", "extraEpg", "addons", "favs.json", "favTeams.json", "fixMatch.json", "sportsComps.json", "sportsEnabled.json",
-        "sportsLeagues.json", "sportsLeagueTeams.json", "tmdbKey", "sportsDbKey", "sportMonksKey", "sportsCountry", "searchHistory", "watched", "recentCh", "phoneTheme")
+        "sportsLeagues.json", "sportsLeagueTeams.json", "tmdbKey", "sportsDbKey", "sportMonksKey", "sportsCountry", "searchHistory", "watched", "recentCh", "phoneTheme",
+        "clockFormat", "alertBeforeOn", "alertStartOn", "alertLeadMin")
 
     fun snapshot(): String = JSONObject().also { o -> for (k in backedUp) sp.getString(k, null)?.let { o.put(k, it) } }.toString()
 
@@ -481,3 +496,6 @@ class Store(private val sp: Prefs = Prefs()) : SourceList {
 
 /** Backed-up settings that stay on the device and aren't synced to the account: the playlist in use. */
 internal val LOCAL_ONLY = setOf("active")
+
+/** The choices for how long before a game its notification comes, in minutes. */
+val ALERT_LEADS = listOf(15, 30, 45, 60)

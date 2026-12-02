@@ -51,7 +51,7 @@ fun RecordingsScreen(nav: Nav) {
             Header("Recordings", "${size(all.sumOf { it.bytes })} used · ${size(free)} free on this device")
         }
         if (all.isEmpty()) {
-            Message("No recordings yet", "Hold OK on a programme in the TV guide, or use Record in the player, to record it.")
+            Message("No recordings yet", if (App.device == io.github.novatv.play.platform.Device.PHONE) "Hold a channel in Live TV to record what's on now or next." else "Hold OK on a programme in the TV guide, or use Record in the player, to record it.")
             return@Column
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

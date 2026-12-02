@@ -124,6 +124,8 @@ private class VlcScreen(var channel: Int) {
     var openedAt = 0L
     /** Playing the HD version of a 4K channel. */
     var hd by mutableStateOf(false)
+    /** The game its channel was picked for in Sports (offered first when changing the channel); null from Live TV. */
+    var game by mutableStateOf<io.github.novatv.play.sports.SportEvent?>(null)
     /** When the picture started (0 until it has), and when the stream last grew. */
     var playingSince = 0L
     var lastBytes = 0
@@ -223,14 +225,14 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
         val n = screens.size
         scope.launch { withContext(IO) { MultiView.limitWarning(n) }?.let { Desktop.toast(it) } }
     }
-    fun add(channel: Int) {
+    fun add(channel: Int, game: io.github.novatv.play.sports.SportEvent? = null) {
         if (screens.size >= MultiView.MAX) return
-        val s = VlcScreen(channel.mod(chans.size))
+        val s = VlcScreen(channel.mod(chans.size)).also { it.game = game }
         screens.add(s); open(s); sound(screens.lastIndex)
     }
-    fun change(i: Int, channel: Int) {
+    fun change(i: Int, channel: Int, game: io.github.novatv.play.sports.SportEvent? = screens.getOrNull(i)?.game) {
         val s = screens.getOrNull(i) ?: return
-        s.channel = channel.mod(chans.size); s.failures = 0
+        s.channel = channel.mod(chans.size); s.failures = 0; s.game = game
         open(s)
     }
     fun remove(i: Int) {
@@ -371,7 +373,8 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
         picking?.let { target ->
             ScreenPicker(chans, if (target >= 0) screens.getOrNull(target)?.channel ?: 0 else screens[active].channel,
                 if (target < 0) "Add a screen" else "Change this screen",
-                onPick = { ch -> picking = null; val at = indexOf(ch); if (target < 0) add(at) else change(target, at) }, onCancel = { picking = null })
+                screenGame = if (target >= 0) screens.getOrNull(target)?.game else null,
+                onPick = { ch, g -> picking = null; val at = indexOf(ch); if (target < 0) add(at, g) else change(target, at, g) }, onCancel = { picking = null })
         }
     }
 }
@@ -379,10 +382,20 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
 /** Adding or changing a screen: Live TV (the channel list) or Sports (a game, then the channels showing it). */
 @Composable
 private fun ScreenPicker(chans: List<io.github.novatv.play.data.Channel>, current: Int, title: String,
-                         onPick: (io.github.novatv.play.data.Channel) -> Unit, onCancel: () -> Unit) {
+                         screenGame: io.github.novatv.play.sports.SportEvent?,
+                         onPick: (io.github.novatv.play.data.Channel, io.github.novatv.play.sports.SportEvent?) -> Unit, onCancel: () -> Unit) {
     var source by remember { mutableStateOf<String?>(null) }
     var game by remember { mutableStateOf<io.github.novatv.play.sports.SportEvent?>(null) }
-    val back = { when { game != null -> game = null; source != null -> source = null; else -> onCancel() } }
+    /** The game's channels were opened straight from its button: Back returns to the first choice. */
+    var direct by remember { mutableStateOf(false) }
+    val back = {
+        when {
+            game != null && direct -> { game = null; source = null; direct = false }
+            game != null -> game = null
+            source != null -> source = null
+            else -> onCancel()
+        }
+    }
     when (source) {
         null -> Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures(onTap = { onCancel() }) }
             .pickerKeys(onCancel),
@@ -394,14 +407,18 @@ private fun ScreenPicker(chans: List<io.github.novatv.play.data.Channel>, curren
                 Text("Pick a channel, or a game and the channel showing it", style = T.small)
                 Spacer(Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Pill("Live TV", onClick = { source = "live" }, modifier = Modifier.takesFocus(), icon = Icons.Rounded.LiveTv, primary = true)
+                    // A screen picked for a game offers that game's channels first.
+                    if (screenGame != null) Pill(screenGame.title, onClick = { source = "sports"; game = screenGame; direct = true },
+                        modifier = Modifier.takesFocus(), icon = Icons.Rounded.SportsSoccer, primary = true)
+                    Pill("Live TV", onClick = { source = "live" }, modifier = if (screenGame == null) Modifier.takesFocus() else Modifier,
+                        icon = Icons.Rounded.LiveTv, primary = screenGame == null)
                     Pill("Sports", onClick = { source = "sports" }, icon = Icons.Rounded.SportsSoccer)
                     Pill("Cancel", onClick = onCancel)
                 }
             }
         }
-        "live" -> ChannelPicker(chans, current, "Pick a channel", onPick, back)
-        else -> GamePicker(game, { game = it }, onPick, back)
+        "live" -> ChannelPicker(chans, current, "Pick a channel", { ch -> onPick(ch, null) }, back)
+        else -> GamePicker(game, { game = it }, { ch -> onPick(ch, game) }, back)
     }
 }
 
@@ -426,8 +443,28 @@ private fun GamePicker(game: io.github.novatv.play.sports.SportEvent?, choose: (
                         .sortedWith(compareBy({ it.state != io.github.novatv.play.sports.State.LIVE }, { it.start }))
                 }
                 if (games.isEmpty()) Text(if (sports.loading) "Loading games…" else "No games on now or in the next 12 hours", style = T.small, modifier = Modifier.padding(16.dp))
+                // In competitions, as in the Sports tab; a competition's header folds it away.
+                val groups = remember(games) { io.github.novatv.play.sports.MySports.grouped(games) }
+                var folded by remember { mutableStateOf(setOf<String>()) }
                 LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(games, key = { _, g -> g.id }) { _, g ->
+                  for (sg in groups) {
+                    if (groups.size > 1) item(key = "sport:${sg.sport.name}") {
+                        Text(sg.sport.label, style = T.h2,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+                    }
+                    for (cg in sg.comps) {
+                    val fold = "${sg.sport.name}:${cg.name}"
+                    val open = fold !in folded
+                    item(key = "comp:$fold") {
+                        Tile({ folded = if (open) folded + fold else folded - fold }, Modifier.fillMaxWidth().height(40.dp),
+                            shape = RoundedCornerShape(8.dp), scale = 1.01f, color = Color.Transparent) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(cg.name, style = T.small.copy(color = C.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text("${cg.games.size}  ${if (open) "▾" else "▸"}", style = T.small)
+                            }
+                        }
+                    }
+                    if (open) itemsIndexed(cg.games, key = { _, g -> "game:$fold:${g.id}" }) { _, g ->
                         val live = g.state == io.github.novatv.play.sports.State.LIVE
                         Tile({ choose(g) }, Modifier.fillMaxWidth().height(66.dp), shape = RoundedCornerShape(10.dp), scale = 1.02f, color = Color.Transparent) {
                             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
@@ -437,6 +474,8 @@ private fun GamePicker(game: io.github.novatv.play.sports.SportEvent?, choose: (
                             }
                         }
                     }
+                    }
+                  }
                 }
             } else {
                 val epg = App.repo.state.collectAsState().value.epgVersion

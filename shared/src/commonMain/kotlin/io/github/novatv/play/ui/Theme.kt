@@ -1,5 +1,7 @@
 package io.github.novatv.play.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -8,7 +10,18 @@ import androidx.compose.ui.unit.sp
 import io.github.novatv.play.ui.phone.P
 
 /** Whether the big-screen app wears the iPhone's look (themes, glass, lighter type). Off: the TV and Windows look below. */
-object Look { var modern = false }
+object Look {
+    /** Observed, so choosing a theme in Settings redraws the app at once. */
+    var modern by androidx.compose.runtime.mutableStateOf(false)
+
+    /** The TV's or PC's look from Settings > Personalization: "classic" (graphite and cyan) or one of the phone themes. */
+    fun applyBigScreen() {
+        val id = io.github.novatv.play.App.store.bigTheme
+        val t = P.themes.firstOrNull { it.id == id }
+        modern = t != null
+        if (t != null) P.theme = t
+    }
+}
 
 /**
  * NovaPlay's big-screen palette: graphite surfaces, one restrained cyan accent, red only for live. Text colours keep at

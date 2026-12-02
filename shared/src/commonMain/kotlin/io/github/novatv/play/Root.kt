@@ -122,6 +122,10 @@ sealed class Route {
     data object Leagues : Route()
     /** Parental controls: what to block, of one [kind] ("live", "movies", "series" or "channels"). */
     data class Blocks(val kind: String) : Route()
+    /** A Settings section as its own page (phones; [io.github.novatv.play.ui.Pane] names). */
+    data class SettingsPane(val pane: String) : Route()
+    /** The recordings list as its own page (Android phones). */
+    data object Recordings : Route()
     // iPhone only.
     data class SeeAll(val title: String, val items: List<Any>) : Route()
     data object Menu : Route()
@@ -213,9 +217,8 @@ fun AddonUpdates() {
 fun Root() {
     ImageLoaderSetup()
     AddonUpdates()
-    if (Look.modern) androidx.compose.runtime.LaunchedEffect(Unit) {
-        io.github.novatv.play.ui.phone.P.themes.firstOrNull { it.id == App.store.phoneTheme }?.let { io.github.novatv.play.ui.phone.P.theme = it }
-    }
+    // The TV's or PC's own theme (Settings > Personalization): classic, or one of the phone themes.
+    androidx.compose.runtime.LaunchedEffect(Unit) { Look.applyBigScreen() }
     Box(Modifier.fillMaxSize()) {
         RootBody()
         LaunchOverlay()

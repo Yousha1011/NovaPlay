@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Refresh
@@ -66,18 +67,42 @@ import kotlinx.coroutines.launch
 import io.github.novatv.play.platform.IO
 import io.github.novatv.play.toast
 
-/** Settings' sections: a list on the left, the open one's options on the right. */
-private enum class Pane(val title: String, val about: String, val icon: ImageVector) {
+/**
+ * Settings' sections, the same on every device: on a TV or PC a list on the left with the open one's options on the
+ * right; on a phone, the App Menu lists them and each opens as its own page ([SettingsPanePage]).
+ */
+internal enum class Pane(val title: String, val about: String, val icon: ImageVector) {
     PLAYLISTS("Sources & guide", "Playlists, addons and the TV guide", Icons.Rounded.Tv),
-    LIVE("Live TV & guide", "Previews, the clock and the channel list", Icons.Rounded.LiveTv),
+    LIVE("Live TV & guide", "Categories, previews and the channel list", Icons.Rounded.LiveTv),
     VOD("Movies & series", "Episodes, subtitles and film details", Icons.Rounded.Movie),
     SPORTS("Sports", "Competitions, clubs and where to watch", Icons.Rounded.SportsSoccer),
+    NOTIFY("Notifications", "Alerts before and when followed games start", Icons.Rounded.Notifications),
     PLAYBACK("Playback", "Stream format, buffering and picture", Icons.Rounded.PlayCircle),
     STORAGE("Recording & storage", "Recordings, the image cache and search history", Icons.Rounded.Storage),
-    LOOK("Appearance", "Hints and what Home shows", Icons.Rounded.Palette),
+    LOOK("Personalization", "Clock, theme, hints and what Home shows", Icons.Rounded.Palette),
     PARENTAL("Parental controls", "A PIN, and categories and channels to block", Icons.Rounded.Lock),
     TIPS("Remote tips", "Buttons worth knowing", Icons.Rounded.Lightbulb),
-    ABOUT("About", "Version and where information comes from", Icons.Rounded.Info),
+    ABOUT("About", "Version and where information comes from", Icons.Rounded.Info);
+
+    companion object {
+        /** The sections this device shows: Remote tips only where there is a remote (a TV). */
+        fun shown(): List<Pane> = entries.filter { it != TIPS || App.device == io.github.novatv.play.platform.Device.TV }
+    }
+}
+
+/** One section's rows, built the same way on every device. */
+internal fun LazyListScope.paneRows(pane: Pane, nav: Nav, st: Repo.LibState, syncing: String?, changed: () -> Unit) = when (pane) {
+    Pane.PLAYLISTS -> playlistsPane(nav, st, syncing, changed)
+    Pane.LIVE -> livePane(nav, changed)
+    Pane.VOD -> vodPane(changed)
+    Pane.SPORTS -> sportsPane(nav, changed)
+    Pane.NOTIFY -> notifyPane(changed)
+    Pane.PLAYBACK -> playbackPane(changed)
+    Pane.STORAGE -> storagePane(changed)
+    Pane.LOOK -> lookPane(changed)
+    Pane.PARENTAL -> parentalPane(nav, changed)
+    Pane.TIPS -> tipsPane()
+    Pane.ABOUT -> aboutPane(st, changed)
 }
 
 @Composable
@@ -99,7 +124,7 @@ fun SettingsScreen(nav: Nav) {
             Header("Settings")
             // The sections: moving onto one opens it, as the menu does with pages.
             LazyColumn(Modifier.weight(1f).rememberFocusInList(), contentPadding = PaddingValues(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(Pane.entries.toList()) { p ->
+                items(Pane.shown()) { p ->
                     val open = p == pane
                     Tile({ pane = p }, Modifier.fillMaxWidth().height(52.dp).onFocusChanged { if (it.isFocused) pane = p },
                         shape = RoundedCornerShape(10.dp), scale = 1.0f, color = if (open) C.accent.copy(alpha = 0.14f) else Color.Transparent) {
@@ -125,18 +150,7 @@ fun SettingsScreen(nav: Nav) {
                     // Read here so a change re-reads every row's value; the rows (and focus on them) stay put.
                     if (v < 0) return@LazyColumn
                     // Each section sits in its own box under its heading.
-                    boxed { when (pane) {
-                        Pane.PLAYLISTS -> playlistsPane(nav, st, syncing, changed)
-                        Pane.LIVE -> livePane(nav, changed)
-                        Pane.VOD -> vodPane(changed)
-                        Pane.SPORTS -> sportsPane(nav, changed)
-                        Pane.PLAYBACK -> playbackPane(changed)
-                        Pane.STORAGE -> storagePane(changed)
-                        Pane.LOOK -> lookPane(changed)
-                        Pane.PARENTAL -> parentalPane(nav, changed)
-                        Pane.TIPS -> tipsPane()
-                        Pane.ABOUT -> aboutPane(st, changed)
-                    } }
+                    boxed { paneRows(pane, nav, st, syncing, changed) }
                 }
             } }
         }
@@ -270,12 +284,9 @@ private fun LazyListScope.livePane(nav: Nav, changed: () -> Unit) {
         item { Toggle("Live TV and guide preview", "The highlighted channel plays muted beside the list after a short pause. OK opens it full screen.",
             s.livePreview) { s.livePreview = it; if (!it) App.preview.stop(); changed() } }
         // Read when OK next opens full screen, so changing it leaves what is playing now alone.
-        item { Toggle("Seamless Fullscreen Playback", "Keep the same stream playing when switching between the TV preview and fullscreen.",
+        if (App.host.seamlessHandover) item { Toggle("Seamless Fullscreen Playback", "Keep the same stream playing when switching between the TV preview and fullscreen.",
             s.seamlessFullscreen) { s.seamlessFullscreen = it; changed() } }
     }
-    section("Clock")
-    item { Toggle("24-hour clock", "Times as 20:05 instead of 8:05 PM, everywhere in the app", s.clock24) { s.clock24 = it; changed() } }
-    item { Toggle("Clock in the player", "Keep the time in the top corner while a channel or film plays", s.playerClock) { s.playerClock = it; changed() } }
     section("Channel list")
     item { Toggle("Channel numbers", "In the Live TV list and the guide", s.showChannelNumbers) { s.showChannelNumbers = it; changed() } }
     item { Toggle("Channel logos", "In the Live TV list and the guide; off makes long lists lighter", s.showChannelLogos) { s.showChannelLogos = it; changed() } }
@@ -353,21 +364,53 @@ private fun LazyListScope.storagePane(changed: () -> Unit) {
 
 private fun LazyListScope.lookPane(changed: () -> Unit) {
     val s = App.store
+    section("Clock")
+    item { Choice("Clock format", "How times show everywhere in the app; follows your account to every device",
+        listOf("24" to "24-hour (20:05)", "12" to "12-hour (8:05 PM)"), if (s.clock24) "24" else "12") { s.clock24 = it == "24"; changed() } }
+    item { Toggle("Clock in the player", "Keep the time in the top corner while a channel or film plays", s.playerClock) { s.playerClock = it; changed() } }
     section("Pages")
-    item { Toggle("Button hints", "The line of remote hints under Live TV and in the player", s.showHints) { s.showHints = it; changed() } }
+    if (App.device != io.github.novatv.play.platform.Device.PHONE) item { Toggle("Button hints", "The line of remote hints under Live TV and in the player", s.showHints) { s.showHints = it; changed() } }
     item { Toggle("Hide adult categories on Home", "Keeps them out of Home's rows; Movies and Series still list them", s.hideAdultOnHome) {
         s.hideAdultOnHome = it; changed() } }
-    if (Look.modern) {
-        section("Theme")
-        item {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(io.github.novatv.play.ui.phone.P.themes) { t ->
-                    Pill(t.name, onClick = { io.github.novatv.play.ui.phone.P.theme = t; App.store.phoneTheme = t.id; changed() },
-                        selected = io.github.novatv.play.ui.phone.P.theme.id == t.id)
-                }
+    section("Theme")
+    val phone = App.device == io.github.novatv.play.platform.Device.PHONE
+    item {
+        // Phones pick among the colour themes; a TV or PC also has its classic big-screen look.
+        val themes = io.github.novatv.play.ui.phone.P.themes.map { it.id to it.name }
+        val choices = if (phone) themes else listOf("classic" to "Classic") + themes
+        val current = if (phone) io.github.novatv.play.ui.phone.P.theme.id else s.bigTheme
+        LazyRow(Modifier.rememberFocusInList(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(choices) { (id, name) ->
+                Pill(name, selected = current == id, onClick = {
+                    if (phone) { io.github.novatv.play.ui.phone.P.themes.firstOrNull { it.id == id }?.let { io.github.novatv.play.ui.phone.P.theme = it }; s.phoneTheme = id }
+                    else { s.bigTheme = id; Look.applyBigScreen() }
+                    changed()
+                })
             }
         }
     }
+}
+
+/** Game notifications: chosen on any device, kept with the account, shown by the phones. */
+private fun LazyListScope.notifyPane(changed: () -> Unit) {
+    val s = App.store
+    fun apply() { io.github.novatv.play.data.GameAlerts.update(); changed() }
+    section("Before a game")
+    item { Toggle("Notify before kick-off", "For the competitions and clubs you follow in Sports", s.alertsBefore) { s.alertsBefore = it; apply() } }
+    item { Choice("How long before", "When the first notification comes",
+        io.github.novatv.play.data.ALERT_LEADS.map { "$it" to (if (it == 60) "1 hour" else "$it min") }, "${s.alertLeadMin}") {
+        s.alertLeadMin = it.toInt(); apply() } }
+    section("Start of the game")
+    item { Toggle("Notify when a game starts", "At kick-off, for the same games", s.alertsStart) { s.alertsStart = it; apply() } }
+    // Pushed by the server where the device has a push address (Android phones); else watched while the app is open (PC).
+    if (if (App.host.pushToken != null) io.github.novatv.play.data.GameAlerts.serverBase() != null else App.host.liveAlerts) {
+        section("During the game")
+        item { Toggle("Score changes", "While a followed game is on", s.alertsScore) { s.alertsScore = it; apply() } }
+        item { Toggle("Final result", "When a followed game ends", s.alertsEnd) { s.alertsEnd = it; apply() } }
+    }
+    item { Text(if (App.host.alerter != null) "These choices follow your account: changing them on any device changes them everywhere."
+        else "Notifications show on your phones (iPhone and Android). These choices follow your account, so changing them here changes them there.",
+        style = T.small) }
 }
 
 /** Parental controls' options, open once the PIN has been typed (until the app closes). */
@@ -464,12 +507,13 @@ private fun LazyListScope.aboutPane(st: Repo.LibState, changed: () -> Unit) {
     val s = App.store
     section("NovaPlay")
     item { Action("Version", "A player for your own playlists. It does not provide any channels or content.", Updates.CURRENT) {} }
-    item(key = "update-now") {
+    // The iPhone can't install updates from inside the app.
+    if (App.host.updateAsset != null) item(key = "update-now") {
         val a = Updates.available
         if (a != null) Action("Update to NovaPlay ${a.version}", "A new version is ready. Your playlists and settings are kept.", "Install") { Updates.reopen() }
         else Action("Check for updates now", "You have the latest version unless this finds a newer one", null) { Updates.check() }
     }
-    item { Toggle("Check for updates automatically", "When NovaPlay opens; a new version is offered straight away, and stays here to install later", s.checkUpdates) { s.checkUpdates = it; changed() } }
+    if (App.host.updateAsset != null) item { Toggle("Check for updates automatically", "When NovaPlay opens; a new version is offered straight away, and stays here to install later", s.checkUpdates) { s.checkUpdates = it; changed() } }
     item { Toggle("Send problem reports", "Crashes, freezes and slow loading are reported so they can be fixed. Without playlist addresses or logins.",
         s.problemReports) { s.problemReports = it; changed() } }
     // The last time NovaPlay closed on an error (CrashLog): readable here on devices that can't be debugged.
@@ -743,5 +787,23 @@ internal fun checkAddon(a: io.github.novatv.play.data.Addons.Addon, scope: kotli
     scope.launch {
         val h = kotlinx.coroutines.withContext(io.github.novatv.play.platform.IO) { io.github.novatv.play.data.Addons.check(a) }
         addonHealth[a.manifest] = h.summary
+    }
+}
+
+/** A Settings section as its own page, as a phone opens it from the App Menu. */
+@Composable
+fun SettingsPanePage(nav: Nav, name: String) {
+    val pane = Pane.entries.firstOrNull { it.name == name } ?: Pane.ABOUT
+    val st by App.repo.state.collectAsState()
+    val syncing by App.repo.syncing.collectAsState()
+    var v by remember { mutableIntStateOf(0) }
+    val changed: () -> Unit = { v++ }
+    io.github.novatv.play.ui.phone.Pushed(nav) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 60.dp)) {
+            if (v < 0) return@LazyColumn
+            item { Text(pane.title, style = T.h1) }
+            item { Text(pane.about, style = T.small, modifier = Modifier.padding(bottom = 10.dp)) }
+            boxed { paneRows(pane, nav, st, syncing, changed) }
+        }
     }
 }

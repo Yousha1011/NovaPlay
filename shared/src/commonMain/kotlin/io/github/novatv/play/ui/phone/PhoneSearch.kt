@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -135,7 +136,7 @@ private fun SearchBody(nav: Nav, scope: String?) {
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
         if (scope != null) PageTitle(when (scope) { "live" -> "Search channels"; "movies" -> "Search movies"; else -> "Search TV shows" })
         else if (!typing) {
-            TopBar(nav) { RoundIcon(Icons.Rounded.Settings, onClick = { nav.push(Route.SearchSettings) }) }
+            TopBar(nav) { RoundIcon(Icons.Rounded.Settings, onClick = { nav.push(Route.SettingsPane("STORAGE")) }) }
             PageTitle("Search")
         }
         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -197,44 +198,6 @@ private fun SearchBody(nav: Nav, scope: String?) {
     }
 }
 
-/** Search settings: keep history or not, and the history itself. */
-@Composable
-fun SearchSettings(nav: Nav) {
-    var v by remember { mutableIntStateOf(0) }
-    val off = remember(v) { App.store.searchHistoryOff }
-    val history = remember(v) { App.store.searchHistory }
-    Pushed(nav) {
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 60.dp)) {
-            item { Text("Search Settings", style = P.large, modifier = Modifier.padding(vertical = 8.dp)) }
-            item {
-                Text("Search Options", style = P.head.copy(color = P.dim), modifier = Modifier.padding(top = 14.dp, bottom = 8.dp, start = 16.dp))
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(P.card).tap { App.store.searchHistoryOff = !off; v++ }.padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Disable Search History", style = P.body, modifier = Modifier.weight(1f))
-                    Switch(off)
-                }
-                Text("Disabling search history will not show the history below the search bar and will not save any search queries.",
-                    style = P.small, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            }
-            item {
-                Row(Modifier.padding(top = 10.dp, bottom = 8.dp, start = 16.dp, end = 16.dp)) {
-                    Text("Search History List", style = P.head.copy(color = P.dim), modifier = Modifier.weight(1f))
-                    Text("Delete All", style = P.body.copy(color = P.red), modifier = Modifier.tap { App.store.searchHistory = emptyList(); v++ })
-                }
-            }
-            item {
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(P.card)) {
-                    if (history.isEmpty()) Text("No searches yet", style = P.body.copy(color = P.dim), modifier = Modifier.padding(18.dp))
-                    history.forEachIndexed { i, h ->
-                        if (i > 0) Box(Modifier.padding(start = 18.dp).fillMaxWidth().height(1.dp).background(P.line))
-                        Text(h, style = P.body, modifier = Modifier.padding(18.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun Switch(on: Boolean) {
     Box(Modifier.size(52.dp, 32.dp).clip(RoundedCornerShape(16.dp)).background(if (on) Color(0xFF30D158) else P.card2).padding(3.dp),
@@ -261,23 +224,14 @@ fun AppMenu(nav: Nav) {
                     }
                 }
             }
-            item {
-                Group(listOf(
-                    MenuItem(Icons.Rounded.List, "Playlist Manager") { nav.push(Route.Playlists) },
-                    MenuItem(Icons.Rounded.Add, "Add a playlist") { nav.push(Route.AddSource) },
-                    MenuItem(Icons.Rounded.Event, "EPG Sources") { nav.push(Route.EpgSources) },
-                ))
+            // Recordings, where the phone can record (Android).
+            if (App.host.recorder != null) item {
+                Group(listOf(MenuItem(Icons.Rounded.FiberManualRecord, "Recordings") { nav.push(Route.Recordings) }))
             }
+            // Settings: the same sections as on the TV and PC.
+            item { Text("SETTINGS", style = P.caps, modifier = Modifier.padding(start = 4.dp)) }
             item {
-                Group(listOf(
-                    MenuItem(Icons.Rounded.SportsSoccer, "Choose sports") { nav.push(Route.Leagues) },
-                    MenuItem(Icons.Rounded.Search, "Search Settings") { nav.push(Route.SearchSettings) },
-                    MenuItem(Icons.Rounded.Palette, "Appearance") { nav.push(Route.Appearance) },
-                    MenuItem(Icons.Rounded.Tune, "Configurations") { nav.push(Route.Configurations) },
-                ))
-            }
-            item {
-                Group(listOf(MenuItem(Icons.Rounded.Info, "About NovaPlay") { io.github.novatv.play.toast("NovaPlay 1.1 for iPhone") }))
+                Group(io.github.novatv.play.ui.Pane.shown().map { p -> MenuItem(p.icon, p.title) { nav.push(Route.SettingsPane(p.name)) } })
             }
         }
     }
@@ -303,29 +257,3 @@ private fun Group(items: List<MenuItem>) {
 }
 
 
-/** Appearance: the colour themes, each shown as a swatch of its background and accents. */
-@Composable
-fun Appearance(nav: Nav) {
-    Pushed(nav) {
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 60.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item { Text("Appearance", style = P.large, modifier = Modifier.padding(vertical = 8.dp)) }
-            item { Text("THEME", style = P.caps, modifier = Modifier.padding(start = 4.dp, top = 6.dp)) }
-            items(P.themes, key = { it.id }) { t ->
-                val on = P.theme.id == t.id
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                    .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(t.top, t.bottom)))
-                    .border(if (on) 2.dp else 1.dp, if (on) t.accent else P.line, RoundedCornerShape(22.dp))
-                    .tap { P.theme = t; App.store.phoneTheme = t.id }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.name, style = P.title.copy(fontSize = androidx.compose.ui.unit.TextUnit(21f, androidx.compose.ui.unit.TextUnitType.Sp)))
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (c in listOf(t.card, t.card2, t.accent, t.highlight)) Box(Modifier.size(26.dp).clip(RoundedCornerShape(13.dp)).background(c).border(1.dp, P.line, RoundedCornerShape(13.dp)))
-                        }
-                    }
-                    if (on) Icon(Icons.Rounded.Check, size = 28.dp, tint = t.accent)
-                }
-            }
-        }
-    }
-}

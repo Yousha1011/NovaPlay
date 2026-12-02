@@ -73,6 +73,9 @@ object IosHost : Host {
     override fun saveBackup(json: String) { keychainSave?.invoke(json) }
     override fun restoreBackup(): String? = keychainLoad?.invoke()
     override fun play(item: PlayItem) = IosPlayback.open(item)
+    override val previewEngine: io.github.novatv.play.data.PreviewEngine = IosPreviewEngine
+    // Full screen plays through VLC, which can't take over the preview's AVPlayer.
+    override val seamlessHandover = false
     override fun toast(msg: String) { message = msg to nowMs() }
     override fun openUrl(url: String) {
         val u = platform.Foundation.NSURL.URLWithString(url) ?: return
@@ -116,6 +119,9 @@ class CategoryTab(val id: String, val name: String)
 
 /** A game in multi-view's Sports picker. */
 class GameRow(val id: String, val title: String, val detail: String)
+
+/** One competition's games in multi-view's Sports picker. */
+class GameGroup(val name: String, val games: List<GameRow>)
 
 /**
  * The bridge to the Swift player: Kotlin resolves streams (Stalker portals hand out links on request), keeps watch
@@ -219,6 +225,25 @@ object IosPlayback {
             .map { GameRow(it.id, it.title, (if (it.state == io.github.novatv.play.sports.State.LIVE) "LIVE · ${it.detail}" else clock(it.start)) + " · ${it.league.name}") }
     }
 
+    /** The same games by competition, as the Sports tab groups them ("Football · Premier League"). */
+    fun multiGameGroups(): List<GameGroup> {
+        App.repo.sportsRepo.refresh()
+        val now = nowMs()
+        val live = io.github.novatv.play.sports.State.LIVE
+        val events = App.repo.sports.value.events
+            .filter { it.state == live || (it.state == io.github.novatv.play.sports.State.PRE && it.start - now < 12 * 3600_000L) }
+        return io.github.novatv.play.sports.MySports.grouped(events).flatMap { sg ->
+            sg.comps.map { c ->
+                GameGroup("${sg.sport.label} · ${c.name}", c.games.map {
+                    GameRow(it.id, it.title, if (it.state == live) "LIVE · ${it.detail}" else clock(it.start))
+                })
+            }
+        }
+    }
+
+    /** A game's title by its id ("" when it is gone), for naming a screen's game. */
+    fun gameTitle(gameId: String): String = App.repo.sports.value.events.firstOrNull { it.id == gameId }?.title.orEmpty()
+
     private var gameChannels: List<Channel> = emptyList()
 
     /** The user's channels showing game [gameId]. Blocking: call off the main queue. */
@@ -249,6 +274,15 @@ object IosPlayback {
     fun userAgent(): String = Http.UA
     fun bufferMs(): Int = App.store.bufferMs
 
+    // Player settings (Settings › Player, Movies & Series), read by the Swift player each time it opens a stream.
+    fun subtitleSize(): String = App.store.subtitleSize
+    fun subtitleBackground(): String = App.store.subtitleBackground
+    fun subtitlePosition(): String = App.store.subtitlePosition
+    fun defaultAspect(): String = App.store.defaultAspect
+    fun playerClock(): Boolean = App.store.playerClock
+    /** The time now, in the app's clock format. */
+    fun clockNow(): String = clock(nowMs())
+
     /** Back from multi-view: the full player carries on with channel [position] of the list. */
     fun playIndex(position: Int) {
         val l = item as? PlayItem.Live ?: return
@@ -272,6 +306,7 @@ object IosPlayback {
     fun ended(durMs: Long): Boolean {
         val v = item as? PlayItem.Vod ?: return false
         saveProgress(durMs, durMs)
+        if (!App.store.autoNextEpisode) return false
         val next = v.nextEpisodes.firstOrNull() ?: return false
         val s = v.series ?: return false
         open(PlayItem.Vod(App.repo.episodeKey(s, next), "${s.name} · S${next.season} E${next.number}", episode = next, series = s,
@@ -319,9 +354,9 @@ object IosPlayback {
 
 
 /** The User-Agent a stream is opened with: an addon stream's own if it names one, else the app's. */
-private fun streamUa(url: String): String =
+internal fun streamUa(url: String): String =
     io.github.novatv.play.data.StreamHeaders.forUrl(url)?.entries?.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: Http.UA
 
 /** The Referer an addon stream needs, or "". */
-private fun streamReferer(url: String): String =
+internal fun streamReferer(url: String): String =
     io.github.novatv.play.data.StreamHeaders.forUrl(url)?.entries?.firstOrNull { it.key.equals("Referer", true) || it.key.equals("Referrer", true) }?.value.orEmpty()

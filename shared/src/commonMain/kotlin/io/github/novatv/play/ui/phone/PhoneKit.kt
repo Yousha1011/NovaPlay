@@ -109,6 +109,8 @@ object P {
 @Composable
 fun PhoneStyle() {
     // The iPhone's own San Francisco, as in IM Player, for headings and text alike.
+    // Shared screens (Settings) take the phone theme's colours.
+    io.github.novatv.play.ui.Look.modern = true
     P.serif = FontFamily.Default
     P.sans = FontFamily.Default
     androidx.compose.runtime.LaunchedEffect(Unit) {

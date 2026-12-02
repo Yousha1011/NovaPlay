@@ -287,7 +287,7 @@ private fun SideLine(s: Side, state: State) {
         TeamLogo(s, 30.dp)
         Spacer(Modifier.width(12.dp))
         Text(s.name, style = P.head.copy(fontSize = 17.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (state != State.PRE && s.score != null) Text(s.score, style = if (s.score.length > 5) P.small.copy(color = Color.White) else P.title.copy(fontSize = 22.sp), maxLines = 1)
+        if (state != State.PRE && s.score != null && !App.store.hideScores) Text(s.score, style = if (s.score.length > 5) P.small.copy(color = Color.White) else P.title.copy(fontSize = 22.sp), maxLines = 1)
     }
 }
 

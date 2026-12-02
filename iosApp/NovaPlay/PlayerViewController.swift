@@ -1,5 +1,6 @@
 import UIKit
 import AVKit
+import CoreMedia
 import VLCKit
 import Shared
 
@@ -7,7 +8,8 @@ import Shared
 /// portrait, the picture on top with the channel's details, its guide and "More from" its category below;
 /// landscape, the picture full screen with floating controls, brightness and volume sliders and a More Channels drawer.
 final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICollectionViewDataSource, UICollectionViewDelegate, UIGestureRecognizerDelegate, AVPictureInPictureControllerDelegate {
-    private let player = VLCMediaPlayer()
+    // Subtitle size, background and height (Settings) are VLC options of the player itself.
+    private let player = VLCMediaPlayer(options: PlayerViewController.subtitleOptions())
     private var request: PlayRequest
 
     // The picture and its controls.
@@ -100,7 +102,61 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
     private var seeking = false
     private var didResume = false
     private var locked = false
-    private var aspect: String? = nil
+    /// The picture's shape: nil fits it, "fill" stretches it, "zoom" crops it to fill, else a ratio ("16:9").
+    /// Starts from Settings › Default Aspect.
+    private var aspect: String? = PlayerViewController.startAspect()
+    /// The time in a top corner while playing (Settings › Player Clock).
+    private let clockLabel = UILabel()
+
+    private static func startAspect() -> String? {
+        switch IosPlayback.shared.defaultAspect() {
+        case "FILL": return "fill"
+        case "ZOOM": return "zoom"
+        default: return nil
+        }
+    }
+
+    /// Text subtitles as Android draws them: size 80–150 %, a shadow, nothing, a box or a solid band, and the height.
+    private static func subtitleOptions() -> [String] {
+        let pb = IosPlayback.shared
+        var o: [String] = []
+        let scale: Int
+        switch pb.subtitleSize() { case "SMALL": scale = 80; case "LARGE": scale = 125; case "XLARGE": scale = 150; default: scale = 100 }
+        o.append("--sub-text-scale=\(scale)")
+        switch pb.subtitleBackground() {
+        case "NONE": o += ["--freetype-shadow-opacity=0", "--freetype-background-opacity=0"]
+        case "BOX": o += ["--freetype-shadow-opacity=0", "--freetype-background-color=0", "--freetype-background-opacity=179"]
+        case "SOLID": o += ["--freetype-shadow-opacity=0", "--freetype-background-color=0", "--freetype-background-opacity=255"]
+        default: o += ["--freetype-shadow-opacity=200", "--freetype-background-opacity=0"]
+        }
+        switch pb.subtitlePosition() { case "RAISED": o.append("--sub-margin=110"); case "HIGH": o.append("--sub-margin=220"); default: break }
+        return o
+    }
+
+    /// The same settings for AVPlayer's subtitles (live HLS): size, background and line from the top.
+    private static func avSubtitleRules() -> [AVTextStyleRule] {
+        let pb = IosPlayback.shared
+        var a: [String: Any] = [:]
+        let size: Int
+        switch pb.subtitleSize() { case "SMALL": size = 80; case "LARGE": size = 125; case "XLARGE": size = 150; default: size = 100 }
+        a[kCMTextMarkupAttribute_RelativeFontSize as String] = size
+        switch pb.subtitleBackground() {
+        case "NONE":
+            a[kCMTextMarkupAttribute_CharacterEdgeStyle as String] = kCMTextMarkupCharacterEdgeStyle_None as String
+            a[kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String] = [0.0, 0.0, 0.0, 0.0]
+        case "BOX": a[kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String] = [0.7, 0.0, 0.0, 0.0]
+        case "SOLID": a[kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String] = [1.0, 0.0, 0.0, 0.0]
+        default:
+            a[kCMTextMarkupAttribute_CharacterEdgeStyle as String] = kCMTextMarkupCharacterEdgeStyle_DropShadow as String
+            a[kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String] = [0.0, 0.0, 0.0, 0.0]
+        }
+        switch pb.subtitlePosition() {
+        case "RAISED": a[kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String] = 84
+        case "HIGH": a[kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection as String] = 72
+        default: break
+        }
+        return AVTextStyleRule.textStyleRules(from: [a]) ?? []
+    }
 
     init(request: PlayRequest) {
         self.request = request
@@ -172,6 +228,7 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
         CATransaction.setDisableActions(true)
         avLayer?.frame = video.bounds
         CATransaction.commit()
+        if aspect == "fill" || aspect == "zoom" { applyAspect() }
         let land = isLandscape
         if land != (landscapeConstraints.first?.isActive ?? false) { applyLayout() }
     }
@@ -217,9 +274,21 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
 
     private func buildVideo() {
         videoBox.backgroundColor = .black
+        videoBox.clipsToBounds = true
         videoBox.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(videoBox)
         videoBox.pin(video)
+        clockLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+        clockLabel.textColor = .white
+        clockLabel.shadowColor = UIColor(white: 0, alpha: 0.8)
+        clockLabel.shadowOffset = CGSize(width: 0, height: 1)
+        clockLabel.isHidden = true
+        clockLabel.translatesAutoresizingMaskIntoConstraints = false
+        videoBox.addSubview(clockLabel)
+        NSLayoutConstraint.activate([
+            clockLabel.topAnchor.constraint(equalTo: videoBox.safeAreaLayoutGuide.topAnchor, constant: 10),
+            clockLabel.trailingAnchor.constraint(equalTo: videoBox.safeAreaLayoutGuide.trailingAnchor, constant: -14),
+        ])
         video.isUserInteractionEnabled = false
         // Taps are caught on the whole screen: once VLC starts drawing it adds its own views, which could swallow taps
         // meant for the picture. Taps on buttons, sliders and lists are left to them (see gestureRecognizer below).
@@ -492,8 +561,8 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
         if !request.referer.isEmpty { media.addOption(":http-referrer=\(request.referer)") }
         media.addOption(":network-caching=\(max(1000, min(15000, Int(request.bufferMs))))")
         player.media = media
-        if let a = aspect { player.videoAspectRatio = a }
         player.play()
+        applyAspect()
     }
 
     // MARK: AVPlayer (live TV)
@@ -506,11 +575,13 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
         if !request.referer.isEmpty { headers["Referer"] = request.referer }
         let item = AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers]))
         item.preferredForwardBufferDuration = Double(max(1000, min(15000, Int(request.bufferMs)))) / 1000
+        item.textStyleRules = PlayerViewController.avSubtitleRules()
         let p = AVPlayer(playerItem: item)
         p.automaticallyWaitsToMinimizeStalling = true
         p.volume = volume.value
         let l = AVPlayerLayer(player: p)
-        l.videoGravity = aspect == "fill" ? .resizeAspectFill : .resizeAspect
+        l.videoGravity = gravity
+        video.transform = .identity
         l.frame = video.bounds
         video.layer.addSublayer(l)
         av = p
@@ -682,6 +753,11 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
 
     /// Once a second: the timeline and the stream's figures.
     private func tick() {
+        // The clock while the picture plays on its own (the controls have the top corners otherwise).
+        let showClock = IosPlayback.shared.playerClock() && !controlsShown && isPlayingNow
+        clockLabel.isHidden = !showClock
+        if showClock { clockLabel.text = IosPlayback.shared.clockNow() }
+        if aspect == "zoom" { applyAspect() }
         if request.live {
             // Live TV: how far through the programme on now.
             timeline.isUserInteractionEnabled = false
@@ -873,6 +949,7 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
     private func hideControls() {
         hideTimer?.invalidate()
         controlsShown = false
+        tick()
         UIView.animate(withDuration: 0.25) { self.controls.alpha = 0 } completion: { _ in
             if !self.controlsShown { self.controls.isHidden = true }
         }
@@ -1055,12 +1132,12 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
         let p = player
         // AVPlayer (live TV): its picture's shape; tracks and speed are VLC's.
         if av != nil {
-            let shapes: [(String, String?)] = [("Default", nil), ("Fill screen", "fill")]
+            let shapes: [(String, String?)] = [("Default", nil), ("Fill screen", "fill"), ("Zoom", "zoom")]
             return [UIMenu(title: "Aspect Ratio", image: UIImage(systemName: "aspectratio"), children: shapes.map { name, value in
                 UIAction(title: name, state: self.aspect == value ? .on : .off) { [weak self] _ in self?.setAspect(value) }
             })]
         }
-        let ratios: [(String, String?)] = [("Default", nil), ("16:9", "16:9"), ("4:3", "4:3"), ("21:9", "21:9"), ("Fill screen", "fill")]
+        let ratios: [(String, String?)] = [("Default", nil), ("16:9", "16:9"), ("4:3", "4:3"), ("21:9", "21:9"), ("Fill screen", "fill"), ("Zoom", "zoom")]
         let aspectMenu = UIMenu(title: "Aspect Ratio", image: UIImage(systemName: "aspectratio"), children: ratios.map { name, value in
             UIAction(title: name, state: self.aspect == value ? .on : .off) { [weak self] _ in self?.setAspect(value) }
         })
@@ -1077,16 +1154,34 @@ final class PlayerViewController: UIViewController, VLCMediaPlayerDelegate, UICo
 
     private func setAspect(_ value: String?) {
         aspect = value
-        avLayer?.videoGravity = value == "fill" ? .resizeAspectFill : .resizeAspect
-        if value == "fill" {
-            let b = videoBox.bounds.size
-            let r = "\(Int(b.width)):\(Int(b.height))"
-            player.videoAspectRatio = r
-        } else if let v = value {
-            player.videoAspectRatio = v
+        applyAspect()
+    }
+
+    private var gravity: AVLayerVideoGravity { aspect == "fill" ? .resize : aspect == "zoom" ? .resizeAspectFill : .resizeAspect }
+
+    /// Puts the picture in the shape chosen: AVPlayer by its layer's gravity; VLC by its aspect ratio (the screen's own
+    /// to stretch) or, to zoom, by scaling the picture's view until it fills the screen (the box clips the rest).
+    private func applyAspect() {
+        avLayer?.videoGravity = gravity
+        if av != nil { if video.transform != .identity { video.transform = .identity }; return }
+        let b = videoBox.bounds.size
+        let ratio: String?
+        if aspect == "fill", b.width > 0, b.height > 0 {
+            ratio = "\(Int(b.width)):\(Int(b.height))"
+        } else if let v = aspect, v != "fill", v != "zoom" {
+            ratio = v
         } else {
-            player.videoAspectRatio = nil
+            ratio = nil
         }
+        if player.videoAspectRatio != ratio { player.videoAspectRatio = ratio }
+        var t = CGAffineTransform.identity
+        let v = player.videoSize
+        if aspect == "zoom", v.width > 0, v.height > 0, b.width > 0, b.height > 0 {
+            let sx = b.width / v.width, sy = b.height / v.height
+            let s = max(sx, sy) / min(sx, sy)
+            t = CGAffineTransform(scaleX: s, y: s)
+        }
+        if video.transform != t { video.transform = t }
     }
 
     @objc private func seekStart() { seeking = true; hideTimer?.invalidate() }

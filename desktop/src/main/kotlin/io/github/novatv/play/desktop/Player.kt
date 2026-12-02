@@ -91,16 +91,43 @@ import java.nio.ByteBuffer
 /** VLC's engine, loaded once from the libvlc shipped beside the app. */
 object Vlc {
     private var factoryRef: uk.co.caprica.vlcj.factory.MediaPlayerFactory? = null
+    /** The subtitle look [factoryRef] was made with (VLC reads it once, when the engine starts). */
+    private var factoryStyle: List<String>? = null
+    /** Engines made with an older subtitle look: players may still use them, so they go only when the app closes. */
+    private val older = mutableListOf<uk.co.caprica.vlcj.factory.MediaPlayerFactory>()
+
+    /** Settings › Subtitles as VLC options: size, background and how high on the picture (as on Android). */
+    private fun subtitleStyle(): List<String> {
+        val s = App.store
+        val out = ArrayList<String>()
+        // VLC's relative sizes: 20 smaller … 12 large, 6 larger (16 is normal).
+        out += "--freetype-rel-fontsize=" + when (s.subtitleSize) { "SMALL" -> 20; "LARGE" -> 12; "XLARGE" -> 6; else -> 16 }
+        when (s.subtitleBackground) {
+            "NONE" -> { out += "--freetype-shadow-opacity=0"; out += "--freetype-outline-thickness=0"; out += "--freetype-background-opacity=0" }
+            "BOX" -> { out += "--freetype-shadow-opacity=0"; out += "--freetype-background-opacity=180"; out += "--freetype-background-color=0" }
+            "SOLID" -> { out += "--freetype-shadow-opacity=0"; out += "--freetype-background-opacity=255"; out += "--freetype-background-color=0" }
+            else -> { out += "--freetype-shadow-opacity=160"; out += "--freetype-background-opacity=0" }
+        }
+        out += "--sub-margin=" + when (s.subtitlePosition) { "RAISED" -> 70; "HIGH" -> 140; else -> 0 }
+        return out
+    }
 
     val factory: uk.co.caprica.vlcj.factory.MediaPlayerFactory
-        @Synchronized get() = factoryRef ?: run {
+        @Synchronized get() {
+            val style = runCatching { subtitleStyle() }.getOrDefault(emptyList())
+            factoryRef?.let { f -> if (style == factoryStyle) return f; older += f; factoryRef = null }
             val dir = System.getProperty("compose.application.resources.dir")?.let { File(it, "vlc") }
                 ?.takeIf { it.exists() } ?: File("resources/windows/vlc").takeIf { it.exists() }
             if (dir != null) {
                 System.setProperty("jna.library.path", dir.absolutePath)
                 com.sun.jna.NativeLibrary.addSearchPath("libvlc", dir.absolutePath)
             }
-            uk.co.caprica.vlcj.factory.MediaPlayerFactory("--no-video-title-show", "--quiet", "--http-reconnect").also { factoryRef = it }
+            val base = arrayOf("--no-video-title-show", "--quiet", "--http-reconnect")
+            // An option this VLC doesn't know stops the engine starting: then without the subtitle look.
+            val f = runCatching { uk.co.caprica.vlcj.factory.MediaPlayerFactory(*(base + style)) }
+                .getOrElse { uk.co.caprica.vlcj.factory.MediaPlayerFactory(*base) }
+            factoryRef = f; factoryStyle = style
+            return f
         }
 
     /**
@@ -115,6 +142,7 @@ object Vlc {
     fun release() {
         runCatching { control.submit { }.get(5, java.util.concurrent.TimeUnit.SECONDS) }
         factoryRef?.release(); factoryRef = null
+        older.forEach { runCatching { it.release() } }; older.clear()
     }
 }
 
@@ -222,6 +250,8 @@ fun PlayerScreen(start: PlayItem, window: WindowState, onClose: () -> Unit) {
     /** When the stream playing now was asked for: a late position from the one before it isn't this one's steady play. */
     var openedAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val focus = remember { FocusRequester() }
+    /** The picture's shape: "FIT", "FILL" (stretched) or "ZOOM" (cropped), starting as Settings say. */
+    var aspect by remember { mutableStateOf(App.store.defaultAspect.takeIf { it == "FILL" || it == "ZOOM" } ?: "FIT") }
 
     DisposableEffect(Unit) {
         if (handed == null) AutoTest.vlcCreated.incrementAndGet()
@@ -271,6 +301,8 @@ fun PlayerScreen(start: PlayItem, window: WindowState, onClose: () -> Unit) {
                 }
                 val v = item as? PlayItem.Vod ?: return
                 saveProgress(v, length, length)
+                // Settings: the next episode starts by itself only when asked for.
+                if (!App.store.autoNextEpisode) { playing = false; return }
                 val next = v.nextEpisodes.firstOrNull() ?: return
                 val s = v.series ?: return
                 item = PlayItem.Vod(App.repo.episodeKey(s, next), "${s.name} · S${next.season} E${next.number}", episode = next, series = s,
@@ -391,8 +423,13 @@ fun PlayerScreen(start: PlayItem, window: WindowState, onClose: () -> Unit) {
             .onPointerEvent(PointerEventType.Move) { overlay = System.currentTimeMillis() }
             .pointerInput(Unit) { detectTapGestures(onDoubleTap = { fullscreen() }, onTap = { toggle() }) },
     ) {
-        // The picture, fitted to the window.
-        VideoCanvas(frames, Modifier.fillMaxSize())
+        // The picture, in the shape picked (Settings' starting shape; the Aspect button changes it).
+        VideoCanvas(frames, Modifier.fillMaxSize(), aspect)
+        // Settings: the time in the corner while the details are hidden.
+        if (App.store.playerClock && !showUi) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 24.dp, end = 32.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000))
+                .padding(horizontal = 12.dp, vertical = 4.dp)) { Text(io.github.novatv.play.platform.Time.hm(now), style = T.body) }
+        }
         if (buffering && error == null) Spinner(Modifier.align(Alignment.Center), size = 56.dp)
         error?.let {
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -413,6 +450,10 @@ fun PlayerScreen(start: PlayItem, window: WindowState, onClose: () -> Unit) {
                 Text(live?.channels?.get(index)?.name ?: item.title, style = T.h1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(clock(now), style = T.h2)
                 Spacer(Modifier.width(14.dp))
+                Pill(when (aspect) { "FILL" -> "Stretch"; "ZOOM" -> "Zoom"; else -> "Fit" }, onClick = {
+                    aspect = when (aspect) { "FIT" -> "ZOOM"; "ZOOM" -> "FILL"; else -> "FIT" }; overlay = System.currentTimeMillis()
+                })
+                Spacer(Modifier.width(10.dp))
                 if (live != null) { Pill("Multi-view", onClick = { startMulti() }, icon = Icons.Rounded.GridView); Spacer(Modifier.width(10.dp)) }
                 Pill(if (window.placement == WindowPlacement.Fullscreen) "Window" else "Full screen", onClick = { fullscreen() }, icon = Icons.Rounded.Fullscreen)
             }
@@ -461,20 +502,26 @@ fun PlayerScreen(start: PlayItem, window: WindowState, onClose: () -> Unit) {
 
 /** The latest frame, fitted to the space. */
 @Composable
-internal fun VideoCanvas(frames: Frames, modifier: Modifier) {
+internal fun VideoCanvas(frames: Frames, modifier: Modifier, aspect: String = "FIT") {
     Canvas(modifier) {
         frames.version
         synchronized(frames) {
             val b = frames.bitmap ?: return@Canvas
             val w = frames.size.width.toFloat(); val h = frames.size.height.toFloat()
             if (w <= 0 || h <= 0) return@Canvas
-            val s = minOf(size.width / w, size.height / h)
-            val dw = w * s; val dh = h * s
+            // FIT: all of it, bars around; ZOOM: fills the space, the edges cut; FILL: stretched to the space.
+            val sx = when (aspect) { "ZOOM" -> maxOf(size.width / w, size.height / h); "FILL" -> size.width / w; else -> minOf(size.width / w, size.height / h) }
+            val sy = when (aspect) { "FILL" -> size.height / h; else -> sx }
+            val dw = w * sx; val dh = h * sy
             val img = org.jetbrains.skia.Image.makeFromBitmap(b)
             drawIntoCanvas { c ->
-                c.nativeCanvas.drawImageRect(img, org.jetbrains.skia.Rect.makeWH(w, h),
+                val n = c.nativeCanvas
+                n.save()
+                n.clipRect(org.jetbrains.skia.Rect.makeWH(size.width, size.height))
+                n.drawImageRect(img, org.jetbrains.skia.Rect.makeWH(w, h),
                     org.jetbrains.skia.Rect.makeXYWH((size.width - dw) / 2, (size.height - dh) / 2, dw, dh),
                     org.jetbrains.skia.SamplingMode.LINEAR, null, true)
+                n.restore()
             }
             img.close()
         }

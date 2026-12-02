@@ -59,10 +59,14 @@ interface Host {
     val pushToken: String? get() = null
     /** Shows game notifications at set times (the phone apps); null hides the notification settings. */
     val alerter: io.github.novatv.play.data.GameAlerter? get() = null
+    /** Score changes and final results shown by the device itself while the app is open (the PC), not pushed. */
+    val liveAlerts: Boolean get() = false
     /** Records live TV, where the platform can (Android); null hides recording. */
     val recorder: io.github.novatv.play.data.Recorder? get() = null
     /** A small muted player for Live TV previews, where the device can afford one (Android TV); null shows a still panel. */
     val previewEngine: io.github.novatv.play.data.PreviewEngine? get() = null
+    /** Whether the preview's player can carry on full screen (Seamless Fullscreen Playback); false hides the setting. */
+    val seamlessHandover: Boolean get() = previewEngine != null
     /** Whether playlists and the guide can update while the app is closed (Android); false hides the overnight options. */
     val backgroundSync: Boolean get() = false
     /** Arms (or, with [enabled] false, cancels) the nightly update at [hour] o'clock. */

@@ -2,6 +2,7 @@
 
 import io.github.novatv.play.ui.dust
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FiberManualRecord
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,6 +50,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.aspectRatio
+import io.github.novatv.play.data.PreviewController.State as PS
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -95,6 +98,8 @@ fun PhoneRoot() {
     Box(Modifier.fillMaxSize()) {
         PhoneBody()
         io.github.novatv.play.ui.UpdatePrompt()
+        // Parental controls' PIN, over everything while it's asked for.
+        io.github.novatv.play.ui.PinPad()
     }
     io.github.novatv.play.ui.UpdateCheck()
 }
@@ -148,18 +153,19 @@ private fun PhoneBody() {
             // from the App Menu, or one gone back to, just appears, as the tabs do.
             val fromMenu = nav.stack.size >= 2 && nav.stack[nav.stack.size - 2] == Route.Menu
             key(nav.stack.size, top) { Box(Modifier.fillMaxSize().then(if (opened && !fromMenu) Modifier.flowIn(fromX = 0.35f) else Modifier)) { when (top) {
-                // The TV's parental block lists never open on the phone.
-                is Route.Blocks -> {}
+                is Route.Blocks -> Pushed(nav) { io.github.novatv.play.ui.BlocksScreen(nav, top.kind) }
+                is Route.SettingsPane -> io.github.novatv.play.ui.SettingsPanePage(nav, top.pane)
+                Route.Recordings -> Pushed(nav) { Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) { io.github.novatv.play.ui.RecordingsScreen(nav) } }
                 is Route.MovieDetail -> PhoneDetail(nav, movie = top.movie)
                 is Route.SeriesDetail -> PhoneDetail(nav, series = top.series)
                 is Route.SeeAll -> SeeAll(nav, top.title, top.items)
                 Route.Menu -> AppMenu(nav)
-                Route.SearchSettings -> SearchSettings(nav)
-                Route.Appearance -> Appearance(nav)
-                Route.Settings, Route.Configurations -> PhoneConfigurations(nav)
-                Route.Playlists -> PhonePlaylists(nav)
+                // Earlier pages, now Settings sections shared with the TV and PC.
+                Route.SearchSettings -> io.github.novatv.play.ui.SettingsPanePage(nav, "STORAGE")
+                Route.Appearance -> io.github.novatv.play.ui.SettingsPanePage(nav, "LOOK")
+                Route.Settings, Route.Configurations -> io.github.novatv.play.ui.SettingsPanePage(nav, "PLAYBACK")
+                Route.Playlists, Route.EpgSources -> io.github.novatv.play.ui.SettingsPanePage(nav, "PLAYLISTS")
                 is Route.Find -> PhoneSearch(nav, top.scope)
-                Route.EpgSources -> PhoneEpgSources(nav)
                 Route.AddSource -> PhoneAddSource(nav)
                 Route.Leagues -> PhoneLeagues(nav)
                 is Route.Match -> MatchPage(nav, top.event)
@@ -322,9 +328,15 @@ private fun PhoneHome(nav: Nav) {
         if (recent.isNotEmpty()) item(key = "recent") { ChannelStrip("Recently watched", recent, clearable = true) }
         val idx = st.index
         if (idx != null) {
-            item { PosterRow("New movies", idx.moviesByAdded.take(20), onOpen = { nav.push(Route.MovieDetail(it as io.github.novatv.play.data.Movie)) },
+            // Settings > Personalization can keep adult categories off Home (Movies and TV Shows still list them).
+            val hideAdult = store.hideAdultOnHome
+            val adultM = if (hideAdult) io.github.novatv.play.ui.adultCategoryIds(st.lib.movieCategories) else emptySet()
+            val adultS = if (hideAdult) io.github.novatv.play.ui.adultCategoryIds(st.lib.seriesCategories) else emptySet()
+            val newM = idx.moviesByAdded.asSequence().filter { it.categoryId !in adultM }.take(20).toList()
+            val newS = idx.seriesByAdded.asSequence().filter { it.categoryId !in adultS }.take(20).toList()
+            item { PosterRow("New movies", newM, onOpen = { nav.push(Route.MovieDetail(it as io.github.novatv.play.data.Movie)) },
                 onSeeAll = { nav.tab = Tab.MOVIES }) }
-            item { PosterRow("New TV shows", idx.seriesByAdded.take(20), onOpen = { nav.push(Route.SeriesDetail(it as io.github.novatv.play.data.Series)) },
+            item { PosterRow("New TV shows", newS, onOpen = { nav.push(Route.SeriesDetail(it as io.github.novatv.play.data.Series)) },
                 onSeeAll = { nav.tab = Tab.SERIES }) }
         }
     }
@@ -417,20 +429,33 @@ private fun LiveButtons(nav: Nav) = Row(horizontalArrangement = Arrangement.spac
     LayoutButton(View.liveGrid) { View.liveGrid = it }
 }
 
-/** Channels in the chosen order, as a list of rows or a grid of logos. */
+/** Channels in the chosen order, as a list of rows or a grid of logos; with previews on, a channel's first tap previews it. */
 @Composable
 private fun ChannelList(channels: List<Channel>) {
     val list = channels
+    val previews = App.preview.available
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        App.preview.surface = PREVIEW_OWNER
+        onDispose { App.preview.stop(PREVIEW_OWNER) }
+    }
+    val ps by App.preview.state.collectAsState()
+    // A tap previews the channel in the panel above the list; a tap on the channel previewing (or the panel) plays it full screen.
+    val open: (Int) -> Unit = { i ->
+        val c = list[i]
+        if (io.github.novatv.play.data.okAction(c, ps, previews) == io.github.novatv.play.data.OkAction.PREVIEW) App.preview.select(c, PREVIEW_OWNER)
+        else playChannel(list, i)
+    }
+    if (previews) PreviewPanel(list, ps)
     if (View.liveGrid) {
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(3),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 120.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list.size, key = { list[it].id }) { i ->
                 val c = list[i]
-                Column(Modifier.glass(RoundedCornerShape(18.dp), strength = 0.7f).tap { playChannel(list, i) }.padding(10.dp),
+                Column(Modifier.glass(RoundedCornerShape(18.dp), strength = 0.7f).tap { open(i) }.padding(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
-                    ChannelLogo(c.logo, c.name, Modifier.fillMaxWidth().height(56.dp))
-                    Spacer(Modifier.height(8.dp))
+                    if (App.store.showChannelLogos) { ChannelLogo(c.logo, c.name, Modifier.fillMaxWidth().height(56.dp)); Spacer(Modifier.height(8.dp)) }
+                    if (App.store.showChannelNumbers && c.number > 0) Text("${c.number}", style = P.small)
                     Text(c.name, style = P.small.copy(color = Color.White), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
@@ -439,7 +464,28 @@ private fun ChannelList(channels: List<Channel>) {
         return
     }
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        items(list.size, key = { list[it].id }) { i -> PhoneChannelRow(list[i]) { playChannel(list, i) } }
+        items(list.size, key = { list[it].id }) { i -> PhoneChannelRow(list[i]) { open(i) } }
+    }
+}
+
+private const val PREVIEW_OWNER = "phone-live"
+
+/** The live preview over the channel list: the channel previewing, muted; a tap plays it full screen. */
+@Composable
+private fun PreviewPanel(list: List<Channel>, ps: io.github.novatv.play.data.PreviewController.State) {
+    val c = App.preview.channel?.takeIf { App.preview.owner == PREVIEW_OWNER }
+    Box(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(18.dp))
+        .background(Color.Black).tap { if (c != null) { val i = list.indexOfFirst { it.id == c.id }; if (i >= 0) playChannel(list, i) else playChannel(listOf(c), 0) } },
+        contentAlignment = Alignment.Center) {
+        if (c != null && (ps is PS.Playing || ps is PS.Loading)) App.preview.Video(Modifier.fillMaxSize())
+        Text(when {
+            c == null -> "Tap a channel to preview it here"
+            ps is PS.Failed -> "${c.name} · couldn't play"
+            ps is PS.Playing -> ""
+            else -> "Loading ${c.name}…"
+        }, style = P.small.copy(color = Color.White))
+        if (c != null && ps is PS.Playing) Text("${c.name} · tap for full screen", style = P.small.copy(color = Color.White),
+            modifier = Modifier.align(Alignment.BottomStart).background(Color(0x99000000)).padding(horizontal = 10.dp, vertical = 4.dp))
     }
 }
 
@@ -448,11 +494,19 @@ fun PhoneChannelRow(c: Channel, onClick: () -> Unit) {
     val nn = nowNext(c)
     val p: Programme? = nn.firstOrNull()
     val now = io.github.novatv.play.ui.now()
-    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), strength = 0.7f).tap(onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        ChannelLogo(c.logo, c.name, Modifier.size(84.dp, 56.dp))
-        Spacer(Modifier.width(14.dp))
+    // Hold a channel to record what's on now or next, where the phone can record (Android).
+    var ask by remember { mutableStateOf(false) }
+    if (ask) ItemMenu(c.name, listOfNotNull(
+        p?.let { MenuOption("Record now: ${it.title}", false, Icons.Rounded.FiberManualRecord) { io.github.novatv.play.toast(io.github.novatv.play.data.Recordings.schedule(c, it) ?: "Recording ${it.title}") } },
+        nn.getOrNull(1)?.let { MenuOption("Record next: ${it.title}", false, Icons.Rounded.FiberManualRecord) { io.github.novatv.play.toast(io.github.novatv.play.data.Recordings.schedule(c, it) ?: "Will record ${it.title}") } },
+        if (p == null) MenuOption("Record this channel now", false, Icons.Rounded.FiberManualRecord) { io.github.novatv.play.toast(io.github.novatv.play.data.Recordings.schedule(c, null) ?: "Recording ${c.name}") } else null,
+    )) { ask = false }
+    Row(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), strength = 0.7f)
+        .tapHold(if (App.host.recorder != null) ({ ask = true }) else null, onClick).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Settings > Live TV: channel logos and numbers.
+        if (App.store.showChannelLogos) { ChannelLogo(c.logo, c.name, Modifier.size(84.dp, 56.dp)); Spacer(Modifier.width(14.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(c.name, style = P.head, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text((if (App.store.showChannelNumbers && c.number > 0) "${c.number}  " else "") + c.name, style = P.head, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (p != null) {
                 Text("${clock(p.start)}  ${p.title}", style = P.small.copy(color = Color(0xFFCCCCD0)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
