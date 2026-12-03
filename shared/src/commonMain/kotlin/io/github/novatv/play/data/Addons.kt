@@ -91,7 +91,10 @@ object Addons {
     const val REFRESH_MS = 15 * 60_000L
 
     private fun catalogsOf(a: Addon) =
-        a.catalogs.filter { (id, n) -> "event" in id.lowercase() || "event" in n.lowercase() }.ifEmpty { a.catalogs }
+        // Your NovaPlay server already picked each of its addons' event catalogs: all of its catalogs are read (by name,
+        // PenguPlay's "Soccer - TV" was left out because StremVerse's "Live Events" was there).
+        if (Regex("""/k/[^/]+$""").containsMatchIn(a.base)) a.catalogs
+        else a.catalogs.filter { (id, n) -> "event" in id.lowercase() || "event" in n.lowercase() }.ifEmpty { a.catalogs }
 
     /**
      * Every match in the addons' live TV catalogs, from the stored lists ([refresh] keeps them current); a catalog

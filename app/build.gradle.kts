@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.novatv.play"
         minSdk = 25
         targetSdk = 34
-        versionCode = 40
-        versionName = "2.0.3"
+        versionCode = 41
+        versionName = "2.0.4"
     }
 
     // Two apps from one source: the Fire TV app, and the phone app with the iPhone's screens.
