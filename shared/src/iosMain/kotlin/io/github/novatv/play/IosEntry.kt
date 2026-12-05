@@ -120,6 +120,9 @@ class CategoryTab(val id: String, val name: String)
 /** A game in multi-view's Sports picker. */
 class GameRow(val id: String, val title: String, val detail: String)
 
+/** One Live TV group in multi-view's picker. */
+class GroupRow(val id: String, val name: String, val count: Int)
+
 /** One competition's games in multi-view's Sports picker. */
 class GameGroup(val name: String, val games: List<GameRow>)
 
@@ -250,16 +253,47 @@ object IosPlayback {
     fun multiGameChannels(gameId: String): List<ChannelCard> {
         val e = App.repo.sports.value.events.firstOrNull { it.id == gameId } ?: return emptyList()
         val m = App.repo.matcher()
-        gameChannels = (m.airings(e, limit = 150) + m.airings(e, io.github.novatv.play.sports.Broadcasters.forEvent(e), limit = 150))
-            .map { it.channel }.distinctBy { it.id }
+        val mine = (m.airings(e, limit = 150) + m.airings(e, io.github.novatv.play.sports.Broadcasters.forEvent(e), limit = 150))
+            .map { it.channel }
+        // The addons' streams of this game too, after your channels: those whose check passes within 20 seconds.
+        val addons = runCatching {
+            kotlinx.coroutines.runBlocking(IO) {
+                var last = emptyList<io.github.novatv.play.sports.Airing>()
+                kotlinx.coroutines.withTimeoutOrNull(20_000L) { io.github.novatv.play.data.Addons.airingsFlow(e).collect { last = it } }
+                last.map { it.channel }
+            }
+        }.getOrDefault(emptyList())
+        gameChannels = (mine + addons).distinctBy { it.id }
         return gameChannels.map { ChannelCard(it.id, it.name, it.logo, "", false) }
     }
 
-    /** Channel [channelId] from a game's list joins the list playing (once); returns its position there. */
+    private var groupCache: List<io.github.novatv.play.ui.Group> = emptyList()
+
+    /** Live TV's groups, as its tab lists them. Blocking: call off the main queue. */
+    fun multiGroups(): List<GroupRow> {
+        groupCache = io.github.novatv.play.ui.liveGroups(App.repo.state.value.lib).filter { it.channels.isNotEmpty() }
+        return groupCache.map { GroupRow(it.id, it.name, it.channels.size) }
+    }
+
+    /** Group [groupId]'s channels (empty when it's gone). */
+    fun multiGroupChannels(groupId: String): List<ChannelCard> {
+        if (groupCache.isEmpty()) multiGroups()
+        return groupCache.firstOrNull { it.id == groupId }?.channels.orEmpty()
+            .map { ChannelCard(it.id, "${if (it.number > 0) "${it.number}  " else ""}${it.name}", it.logo, "", false) }
+    }
+
+    /** The group channel [position] of the list playing belongs to (its category). */
+    fun multiChannelGroup(position: Int): String = (item as? PlayItem.Live)?.channels?.getOrNull(position)?.categoryId.orEmpty()
+
+    /** The id of channel [position] of the list playing. */
+    fun multiChannelId(position: Int): String = (item as? PlayItem.Live)?.channels?.getOrNull(position)?.id.orEmpty()
+
+    /** Channel [channelId] from a game's or a group's list joins the list playing (once); returns its position there. */
     fun multiAddGameChannel(channelId: String): Int {
         val l = item as? PlayItem.Live ?: return -1
         l.channels.indexOfFirst { it.id == channelId }.takeIf { it >= 0 }?.let { return it }
-        val c = gameChannels.firstOrNull { it.id == channelId } ?: return -1
+        val c = gameChannels.firstOrNull { it.id == channelId }
+            ?: groupCache.firstNotNullOfOrNull { g -> g.channels.firstOrNull { it.id == channelId } } ?: return -1
         item = PlayItem.Live(l.channels + c, index)
         return l.channels.size
     }

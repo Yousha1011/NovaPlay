@@ -16,6 +16,8 @@ final class MultiViewController: UIViewController {
         var channel: Int
         /// The game this screen's channel was picked from in Sports (nil when picked from Live TV).
         var game: GameRow?
+        /// The Live TV group its channel was picked from (nil when picked from Sports).
+        var group: String?
         var failures = 0
         /// When it was (re)opened or last moved on, for the stall check.
         var movedAt = Date()
@@ -76,13 +78,12 @@ final class MultiViewController: UIViewController {
             bar.bottomAnchor.constraint(equalTo: g.bottomAnchor, constant: -6),
         ])
 
-        let count = max(channels.count, 1)
         add(channel: first)
-        add(channel: (first + 1) % count)
+        screens.first?.group = IosPlayback.shared.multiChannelGroup(position: Int32(first))
         Orientation.landscape()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.watchdog() }
-        // The second screen starts on the next channel; the list opens to pick the one wanted.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.pick(for: 1) }
+        // Nothing plays on the second screen until its channel is picked: Live TV or Sports first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.choose(for: -1) }
     }
 
     override func viewDidLayoutSubviews() {
@@ -276,25 +277,27 @@ final class MultiViewController: UIViewController {
     @objc private func addScreen() { choose(for: -1) }
     @objc private func changeChannel() { choose(for: active) }
 
-    /// Live TV (the channel list) or Sports (a game, then the channels showing it).
+    /// Live TV (a group, then its channels) or Sports (a game, then the channels showing it). A screen picked from
+    /// Sports opens Sports on its game, one picked from Live TV opens Live TV on its group; Back goes up a level.
     private func choose(for target: Int) {
         let a = UIAlertController(title: target < 0 ? "Add a screen" : "Change this screen",
                                   message: "Pick a channel, or a game and the channel showing it", preferredStyle: .actionSheet)
-        // A screen picked from a game offers that game's channels first.
-        if target >= 0, target < screens.count, let g = screens[target].game {
-            let now = IosPlayback.shared.gameTitle(gameId: g.id)
-            a.addAction(UIAlertAction(title: now.isEmpty ? g.title : now, style: .default) { [weak self] _ in self?.pickGame(for: target, game: g) })
-        }
-        a.addAction(UIAlertAction(title: "Live TV", style: .default) { [weak self] _ in self?.pick(for: target) })
-        a.addAction(UIAlertAction(title: "Sports", style: .default) { [weak self] _ in self?.pickGame(for: target) })
-        a.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        let s = target >= 0 && target < screens.count ? screens[target] : nil
+        a.addAction(UIAlertAction(title: "Live TV", style: .default) { [weak self] _ in self?.pick(for: target, group: s?.group) })
+        a.addAction(UIAlertAction(title: "Sports", style: .default) { [weak self] _ in self?.pickGame(for: target, game: s?.game, direct: false) })
+        a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in self?.cancelled() })
         a.popoverPresentationController?.sourceView = bar
         present(a, animated: true)
     }
 
+    /// Leaving the very first pick, with no second screen yet: back to full screen.
+    private func cancelled() {
+        if screens.count < 2, let s = screens.first { finish(with: s.channel) }
+    }
+
     /// Sports: the games by competition, then a game's channels; or straight to [game]'s channels.
-    private func pickGame(for target: Int, game: GameRow? = nil) {
-        let list = GamePickerController(game: game) { [weak self] channelId, g in
+    private func pickGame(for target: Int, game: GameRow? = nil, direct: Bool = true) {
+        let list = GamePickerController(game: game, direct: direct, cancelled: { [weak self] in self?.cancelled() }) { [weak self] channelId, g in
             guard let self = self else { return }
             let position = Int(IosPlayback.shared.multiAddGameChannel(channelId: channelId))
             guard position >= 0 else { return }
@@ -302,7 +305,7 @@ final class MultiViewController: UIViewController {
             self.place(position, for: target)
             // The screen remembers its game (a new screen is the last one).
             let i = target < 0 ? self.screens.count - 1 : target
-            if i >= 0, i < self.screens.count { self.screens[i].game = g }
+            if i >= 0, i < self.screens.count { self.screens[i].game = g; self.screens[i].group = nil }
         }
         let nav = UINavigationController(rootViewController: list)
         nav.overrideUserInterfaceStyle = .dark
@@ -324,7 +327,8 @@ final class MultiViewController: UIViewController {
     @objc private func close() { finish(with: screens[active].channel) }
 
     @objc private func removeScreen() {
-        if screens.count <= 2 { finish(with: screens[active == 0 ? 1 : 0].channel); return }
+        if screens.count < 2 { if let s = screens.first { finish(with: s.channel) }; return }
+        if screens.count == 2 { finish(with: screens[active == 0 ? 1 : 0].channel); return }
         let s = screens.remove(at: active)
         s.player.stop()
         s.view.removeFromSuperview()
@@ -339,25 +343,105 @@ final class MultiViewController: UIViewController {
         dismiss(animated: true) { [onExit] in onExit(channel) }
     }
 
-    /// The channel list, for screen [target] or (with -1) a new screen.
-    private func pick(for target: Int) {
-        let current = target >= 0 && target < screens.count ? screens[target].channel : -1
-        let list = ChannelPickerController(channels: channels, current: current,
-                                           title: target < 0 ? "Add a channel" : "Channel for this screen") { [weak self] position in
+    /// Live TV: the groups, then a group's channels, for screen [target] or (with -1) a new screen.
+    private func pick(for target: Int, group: String?) {
+        let current = target >= 0 && target < screens.count ? IosPlayback.shared.multiChannelId(position: Int32(screens[target].channel)) : ""
+        let list = GroupPickerController(group: group, current: current, cancelled: { [weak self] in self?.cancelled() }) { [weak self] channelId, groupId in
             guard let self = self else { return }
-            if target < 0 { self.add(channel: position) }
-            else if target < self.screens.count {
-                let s = self.screens[target]
-                s.channel = position
-                s.game = nil
-                s.failures = 0
-                self.open(s)
-            }
+            let position = Int(IosPlayback.shared.multiAddGameChannel(channelId: channelId))
+            guard position >= 0 else { return }
+            self.channels = IosPlayback.shared.multiChannels()
+            self.place(position, for: target)
+            let i = target < 0 ? self.screens.count - 1 : target
+            if i >= 0, i < self.screens.count { self.screens[i].group = groupId; self.screens[i].game = nil }
         }
         let nav = UINavigationController(rootViewController: list)
         nav.overrideUserInterfaceStyle = .dark
         nav.modalPresentationStyle = .formSheet
         present(nav, animated: true)
+    }
+}
+
+/// Live TV's groups; choosing one lists its channels (Back returns to the groups), and choosing a channel hands
+/// back its id and the group.
+final class GroupPickerController: UITableViewController {
+    private var groups: [GroupRow] = []
+    private var channels: [ChannelCard] = []
+    private var group: String?
+    private let current: String
+    private let cancelled: () -> Void
+    private let picked: (String, String) -> Void
+
+    init(group: String?, current: String, cancelled: @escaping () -> Void, picked: @escaping (String, String) -> Void) {
+        self.group = group
+        self.current = current
+        self.cancelled = cancelled
+        self.picked = picked
+        super.init(style: .plain)
+        title = "Pick a group"
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "c")
+        navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let list = IosPlayback.shared.multiGroups()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.groups = list
+                if let g = self.group, list.contains(where: { $0.id == g }) { self.open(g) } else { self.group = nil; self.tableView.reloadData() }
+            }
+        }
+    }
+
+    private func open(_ id: String) {
+        group = id
+        title = groups.first(where: { $0.id == id })?.name ?? "Channels"
+        channels = IosPlayback.shared.multiGroupChannels(groupId: id)
+        navigationItem.leftBarButtonItem = UIBarButtonItem(title: "‹ Groups", style: .plain, target: self, action: #selector(back))
+        tableView.reloadData()
+        if let i = channels.firstIndex(where: { $0.id == current }) {
+            tableView.scrollToRow(at: IndexPath(row: i, section: 0), at: .middle, animated: false)
+        }
+    }
+
+    @objc private func back() {
+        group = nil
+        title = "Pick a group"
+        navigationItem.leftBarButtonItem = nil
+        tableView.reloadData()
+    }
+
+    @objc private func cancel() { dismiss(animated: true) { [cancelled] in cancelled() } }
+
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { group == nil ? groups.count : channels.count }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "c", for: indexPath)
+        var c = UIListContentConfiguration.valueCell()
+        if group == nil {
+            let g = groups[indexPath.row]
+            c.text = g.name
+            c.secondaryText = "\(g.count)"
+            cell.accessoryType = .disclosureIndicator
+        } else {
+            let ch = channels[indexPath.row]
+            c.text = ch.name
+            cell.accessoryType = ch.id == current ? .checkmark : .none
+        }
+        cell.contentConfiguration = c
+        return cell
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        if let g = group {
+            let id = channels[indexPath.row].id
+            dismiss(animated: true) { [picked] in picked(id, g) }
+        } else { open(groups[indexPath.row].id) }
     }
 }
 
@@ -418,9 +502,12 @@ final class GamePickerController: UITableViewController {
     private let direct: Bool
     private let picked: (String, GameRow) -> Void
 
-    init(game: GameRow? = nil, picked: @escaping (String, GameRow) -> Void) {
+    private var cancelled: () -> Void = {}
+
+    init(game: GameRow? = nil, direct: Bool = true, cancelled: @escaping () -> Void = {}, picked: @escaping (String, GameRow) -> Void) {
+        self.cancelled = cancelled
         self.game = game
-        self.direct = game != nil
+        self.direct = game != nil && direct
         self.picked = picked
         super.init(style: .plain)
         title = game?.title ?? "Pick a game"
@@ -433,6 +520,7 @@ final class GamePickerController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "c")
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
         if let g = game { loadChannels(g) } else { loadGames() }
+        updateBack()
     }
 
     private func loadGames() {
@@ -454,12 +542,21 @@ final class GamePickerController: UITableViewController {
         }
     }
 
+    /// On a game's channels: a Back button to every game, to pick another.
+    private func updateBack() {
+        navigationItem.leftBarButtonItem = game != nil && !direct
+            ? UIBarButtonItem(title: "‹ Back", style: .plain, target: self, action: #selector(backToGames)) : nil
+    }
+
+    @objc private func backToGames() {
+        game = nil
+        title = "Pick a game"
+        if groups.isEmpty { loadGames() } else { tableView.reloadData() }
+        updateBack()
+    }
+
     @objc private func cancel() {
-        if game != nil && !direct {
-            game = nil
-            title = "Pick a game"
-            tableView.reloadData()
-        } else { dismiss(animated: true) }
+        dismiss(animated: true) { [cancelled] in cancelled() }
     }
 
     @objc private func headerTapped(_ g: UITapGestureRecognizer) {
@@ -482,12 +579,21 @@ final class GamePickerController: UITableViewController {
         guard game == nil, section < groups.count else { return nil }
         let g = groups[section]
         let h = UIView()
-        h.backgroundColor = UIColor(white: 0.12, alpha: 1)
+        // A tinted bar with an accent edge, so a competition reads apart from its games.
+        h.backgroundColor = UIColor(red: 0.13, green: 0.55, blue: 0.68, alpha: 0.22)
+        let edge = UIView()
+        edge.backgroundColor = UIColor(red: 0.13, green: 0.78, blue: 0.9, alpha: 1)
+        edge.translatesAutoresizingMaskIntoConstraints = false
+        h.addSubview(edge)
+        NSLayoutConstraint.activate([
+            edge.leadingAnchor.constraint(equalTo: h.leadingAnchor), edge.topAnchor.constraint(equalTo: h.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: h.bottomAnchor), edge.widthAnchor.constraint(equalToConstant: 4),
+        ])
         h.tag = section
         let l = UILabel()
-        l.text = (folded.contains(g.name) ? "▸  " : "▾  ") + g.name + "  (\(g.games.count))"
-        l.font = .systemFont(ofSize: 14, weight: .semibold)
-        l.textColor = .white
+        l.text = (folded.contains(g.name) ? "▸  " : "▾  ") + g.name + "  ·  " + (g.games.count == 1 ? "1 game" : "\(g.games.count) games")
+        l.font = .systemFont(ofSize: 15, weight: .bold)
+        l.textColor = UIColor(red: 0.13, green: 0.78, blue: 0.9, alpha: 1)
         l.translatesAutoresizingMaskIntoConstraints = false
         h.addSubview(l)
         NSLayoutConstraint.activate([
@@ -499,7 +605,7 @@ final class GamePickerController: UITableViewController {
         return h
     }
 
-    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { game == nil ? 40 : 0 }
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { game == nil ? 46 : 0 }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "c", for: indexPath)
@@ -508,6 +614,7 @@ final class GamePickerController: UITableViewController {
             let r = groups[indexPath.section].games[indexPath.row]
             c.text = r.title
             c.secondaryText = r.detail
+            c.directionalLayoutMargins.leading = 32
         } else {
             c.text = channels[indexPath.row].name
         }
@@ -525,6 +632,7 @@ final class GamePickerController: UITableViewController {
             game = g
             title = g.title
             loadChannels(g)
+            updateBack()
         }
     }
 }

@@ -126,6 +126,8 @@ private class VlcScreen(var channel: Int) {
     var hd by mutableStateOf(false)
     /** The game its channel was picked for in Sports (offered first when changing the channel); null from Live TV. */
     var game by mutableStateOf<io.github.novatv.play.sports.SportEvent?>(null)
+    /** The Live TV group its channel was picked from (offered again when changing it); null from Sports. */
+    var group: String? = null
     /** When the picture started (0 until it has), and when the stream last grew. */
     var playingSince = 0L
     var lastBytes = 0
@@ -157,18 +159,19 @@ private class VlcScreen(var channel: Int) {
  * to carry on with full screen.
  */
 @Composable
-fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github.novatv.play.data.Channel) -> Unit) {
+fun MultiScreen(live: PlayItem.Live, first: Int, onExit: (io.github.novatv.play.data.Channel) -> Unit) {
     // The channels screens play: the list being zapped, plus any picked from Sports.
     val chans = remember { mutableStateListOf<io.github.novatv.play.data.Channel>().apply { addAll(live.channels) } }
     /** A Sports channel joins the list (once) so a screen can hold it by position. */
     fun indexOf(ch: io.github.novatv.play.data.Channel): Int = chans.indexOfFirst { it.id == ch.id }.takeIf { it >= 0 } ?: run { chans.add(ch); chans.lastIndex }
     /** In multi-view a 4K channel plays its HD version, when the playlist has one. Blocking. */
     fun streamFor(ch: io.github.novatv.play.data.Channel) = io.github.novatv.play.data.HdTwin.of(ch, App.repo.state.value.lib.channels) ?: ch
-    val screens = remember { mutableStateListOf(VlcScreen(first), VlcScreen(second)) }
+    // The channel playing goes on the first screen, remembering its group; the second stays empty until one is picked.
+    val screens = remember { mutableStateListOf(VlcScreen(first).also { it.group = live.channels.getOrNull(first)?.categoryId }) }
     var active by remember { mutableIntStateOf(0) }
     /** The channel list is open for screen [picking], or for a new screen when it's -1; null when closed. */
-    // The second screen starts on the next channel with the list open, to pick the one wanted.
-    var picking by remember { mutableStateOf<Int?>(1) }
+    // Multi-view opens with the picker up for the second screen.
+    var picking by remember { mutableStateOf<Int?>(-1) }
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
 
@@ -225,17 +228,18 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
         val n = screens.size
         scope.launch { withContext(IO) { MultiView.limitWarning(n) }?.let { Desktop.toast(it) } }
     }
-    fun add(channel: Int, game: io.github.novatv.play.sports.SportEvent? = null) {
+    fun add(channel: Int, game: io.github.novatv.play.sports.SportEvent? = null, group: String? = null) {
         if (screens.size >= MultiView.MAX) return
-        val s = VlcScreen(channel.mod(chans.size)).also { it.game = game }
+        val s = VlcScreen(channel.mod(chans.size)).also { it.game = game; it.group = group }
         screens.add(s); open(s); sound(screens.lastIndex)
     }
-    fun change(i: Int, channel: Int, game: io.github.novatv.play.sports.SportEvent? = screens.getOrNull(i)?.game) {
+    fun change(i: Int, channel: Int, game: io.github.novatv.play.sports.SportEvent? = screens.getOrNull(i)?.game, group: String? = screens.getOrNull(i)?.group) {
         val s = screens.getOrNull(i) ?: return
-        s.channel = channel.mod(chans.size); s.failures = 0; s.game = game
+        s.channel = channel.mod(chans.size); s.failures = 0; s.game = game; s.group = group
         open(s)
     }
     fun remove(i: Int) {
+        if (screens.size <= 1) { onExit(chans[screens[0].channel]); return }
         if (screens.size <= 2) { onExit(chans[screens[if (i == 0) 1 else 0].channel]); return }
         screens.removeAt(i).let { s -> Vlc.later { s.release() } }
         sound(minOf(active, screens.lastIndex))
@@ -311,7 +315,9 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
     LaunchedEffect(picking) { if (picking == null) repeat(5) { try { focus.requestFocus(); return@LaunchedEffect } catch (e: Exception) { delay(60) } } }
 
     val n = screens.size
-    val (cols, rows) = MultiView.grid(n)
+    // While a screen is being added, an empty panel holds its place.
+    val adding = picking == -1 && n < MultiView.MAX
+    val (cols, rows) = MultiView.grid(maxOf(2, n + if (adding) 1 else 0))
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
         .onKeyEvent { e ->
             if (e.type != KeyEventType.KeyDown || picking != null) return@onKeyEvent false
@@ -337,7 +343,13 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
                     for (col in 0 until cols) {
                         val i = r * cols + col
                         val s = screens.getOrNull(i)
-                        if (s == null) continue
+                        if (s == null) {
+                            if (adding && i == n) Box(Modifier.size(tileW, tileH).clip(RoundedCornerShape(10.dp)).background(Color(0xFF0B0E13))
+                                .border(3.dp, C.accent, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                                Text("Pick a channel for this screen", style = T.small.copy(color = C.dim))
+                            }
+                            continue
+                        }
                         key(System.identityHashCode(s)) {
                             val c = chans.getOrNull(s.channel)
                             Box(Modifier.size(tileW, tileH).clip(RoundedCornerShape(10.dp)).background(Color(0xFF0B0E13))
@@ -371,27 +383,31 @@ fun MultiScreen(live: PlayItem.Live, first: Int, second: Int, onExit: (io.github
             }
         }
         picking?.let { target ->
-            ScreenPicker(chans, if (target >= 0) screens.getOrNull(target)?.channel ?: 0 else screens[active].channel,
-                if (target < 0) "Add a screen" else "Change this screen",
-                screenGame = if (target >= 0) screens.getOrNull(target)?.game else null,
-                onPick = { ch, g -> picking = null; val at = indexOf(ch); if (target < 0) add(at, g) else change(target, at, g) }, onCancel = { picking = null })
+            val s = if (target >= 0) screens.getOrNull(target) else null
+            ScreenPicker(if (target < 0) "Add a screen" else "Change this screen",
+                screenGame = s?.game, screenGroup = s?.group, current = s?.let { chans.getOrNull(it.channel)?.id },
+                onPick = { ch, g, grp -> picking = null; val at = indexOf(ch); if (target < 0) add(at, g, grp) else change(target, at, g, grp) },
+                // Leaving the very first pick (no second screen yet) goes back to full screen.
+                onCancel = { picking = null; if (screens.size < 2) onExit(chans[screens[0].channel]) })
         }
     }
 }
 
-/** Adding or changing a screen: Live TV (the channel list) or Sports (a game, then the channels showing it). */
+/**
+ * Adding or changing a screen: Live TV (a group, then its channels) or Sports (a game, then the channels and addons
+ * showing it). A screen picked from Sports opens Sports on its game, and one picked from Live TV opens Live TV on its
+ * group; Back from there goes up a level, to pick another game or group.
+ */
 @Composable
-private fun ScreenPicker(chans: List<io.github.novatv.play.data.Channel>, current: Int, title: String,
-                         screenGame: io.github.novatv.play.sports.SportEvent?,
-                         onPick: (io.github.novatv.play.data.Channel, io.github.novatv.play.sports.SportEvent?) -> Unit, onCancel: () -> Unit) {
+private fun ScreenPicker(title: String, screenGame: io.github.novatv.play.sports.SportEvent?, screenGroup: String?, current: String?,
+                         onPick: (io.github.novatv.play.data.Channel, io.github.novatv.play.sports.SportEvent?, String?) -> Unit, onCancel: () -> Unit) {
     var source by remember { mutableStateOf<String?>(null) }
     var game by remember { mutableStateOf<io.github.novatv.play.sports.SportEvent?>(null) }
-    /** The game's channels were opened straight from its button: Back returns to the first choice. */
-    var direct by remember { mutableStateOf(false) }
+    var group by remember { mutableStateOf<String?>(null) }
     val back = {
         when {
-            game != null && direct -> { game = null; source = null; direct = false }
             game != null -> game = null
+            group != null -> group = null
             source != null -> source = null
             else -> onCancel()
         }
@@ -407,18 +423,14 @@ private fun ScreenPicker(chans: List<io.github.novatv.play.data.Channel>, curren
                 Text("Pick a channel, or a game and the channel showing it", style = T.small)
                 Spacer(Modifier.height(22.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    // A screen picked for a game offers that game's channels first.
-                    if (screenGame != null) Pill(screenGame.title, onClick = { source = "sports"; game = screenGame; direct = true },
-                        modifier = Modifier.takesFocus(), icon = Icons.Rounded.SportsSoccer, primary = true)
-                    Pill("Live TV", onClick = { source = "live" }, modifier = if (screenGame == null) Modifier.takesFocus() else Modifier,
-                        icon = Icons.Rounded.LiveTv, primary = screenGame == null)
-                    Pill("Sports", onClick = { source = "sports" }, icon = Icons.Rounded.SportsSoccer)
+                    Pill("Live TV", onClick = { source = "live"; group = screenGroup }, modifier = Modifier.takesFocus(), icon = Icons.Rounded.LiveTv, primary = true)
+                    Pill("Sports", onClick = { source = "sports"; game = screenGame }, icon = Icons.Rounded.SportsSoccer)
                     Pill("Cancel", onClick = onCancel)
                 }
             }
         }
-        "live" -> ChannelPicker(chans, current, "Pick a channel", { ch -> onPick(ch, null) }, back)
-        else -> GamePicker(game, { game = it }, { ch -> onPick(ch, game) }, back)
+        "live" -> GroupPicker(group, current, { group = it }, { ch -> onPick(ch, null, group) }, back)
+        else -> GamePicker(game, { game = it }, { ch -> onPick(ch, game, null) }, back)
     }
 }
 
@@ -433,7 +445,7 @@ private fun GamePicker(game: io.github.novatv.play.sports.SportEvent?, choose: (
         Column(Modifier.width(560.dp).fillMaxHeight().background(Color(0xF00A0E17)).pointerInput(Unit) { detectTapGestures { } }) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(game?.title ?: "Pick a game", style = T.h2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Pill("Back", onClick = onBack, modifier = Modifier.takesFocus())
+                Pill("Back", onClick = onBack, modifier = Modifier.takesFocus(), icon = Icons.AutoMirrored.Rounded.ArrowBack)
             }
             if (game == null) {
                 val now = System.currentTimeMillis()
@@ -449,27 +461,35 @@ private fun GamePicker(game: io.github.novatv.play.sports.SportEvent?, choose: (
                 LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                   for (sg in groups) {
                     if (groups.size > 1) item(key = "sport:${sg.sport.name}") {
-                        Text(sg.sport.label, style = T.h2,
-                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))
+                        Text(sg.sport.label.uppercase(), style = T.small.copy(color = C.dim),
+                            modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
                     }
                     for (cg in sg.comps) {
                     val fold = "${sg.sport.name}:${cg.name}"
                     val open = fold !in folded
                     item(key = "comp:$fold") {
-                        Tile({ folded = if (open) folded + fold else folded - fold }, Modifier.fillMaxWidth().height(40.dp),
-                            shape = RoundedCornerShape(8.dp), scale = 1.01f, color = Color.Transparent) {
-                            Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(cg.name, style = T.small.copy(color = C.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text("${cg.games.size}  ${if (open) "▾" else "▸"}", style = T.small)
+                        // A competition's header: a filled bar with an accent edge, so it reads apart from its games.
+                        Tile({ folded = if (open) folded + fold else folded - fold }, Modifier.fillMaxWidth().padding(top = 8.dp).height(44.dp),
+                            shape = RoundedCornerShape(8.dp), scale = 1.01f, color = C.accent.copy(alpha = 0.16f)) {
+                            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.width(4.dp).fillMaxHeight().background(C.accent))
+                                Spacer(Modifier.width(12.dp))
+                                Text(if (open) "▾" else "▸", style = T.body.copy(color = C.accent))
+                                Spacer(Modifier.width(10.dp))
+                                Text(cg.name, style = T.body.copy(color = C.accent, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(if (cg.games.size == 1) "1 game" else "${cg.games.size} games", style = T.small)
+                                Spacer(Modifier.width(12.dp))
                             }
                         }
                     }
                     if (open) itemsIndexed(cg.games, key = { _, g -> "game:$fold:${g.id}" }) { _, g ->
                         val live = g.state == io.github.novatv.play.sports.State.LIVE
-                        Tile({ choose(g) }, Modifier.fillMaxWidth().height(66.dp), shape = RoundedCornerShape(10.dp), scale = 1.02f, color = Color.Transparent) {
+                        // Games sit indented under their competition.
+                        Tile({ choose(g) }, Modifier.padding(start = 20.dp).fillMaxWidth().height(60.dp), shape = RoundedCornerShape(10.dp), scale = 1.02f, color = Color.Transparent) {
                             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.Center) {
                                 Text(g.title, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text((if (live) "LIVE · ${g.detail}" else io.github.novatv.play.ui.clock(g.start)) + " · ${g.league.name}",
+                                Text(if (live) "LIVE · ${g.detail}" else io.github.novatv.play.ui.clock(g.start),
                                     style = T.tiny.copy(color = if (live) C.live else C.dim), maxLines = 1)
                             }
                         }
@@ -482,7 +502,14 @@ private fun GamePicker(game: io.github.novatv.play.sports.SportEvent?, choose: (
                 val airings by produceState<List<io.github.novatv.play.sports.Airing>?>(null, game.id, epg) {
                     value = withContext(IO) { App.repo.matcher().airings(game, limit = 150) }
                     val more = withContext(IO) { App.repo.matcher().airings(game, io.github.novatv.play.sports.Broadcasters.forEvent(game), limit = 150) }
-                    value = (value.orEmpty() + more).distinctBy { it.channel.id }
+                    val mine = (value.orEmpty() + more).distinctBy { it.channel.id }
+                    value = mine
+                    // The addons' streams of this game too, after your channels, as each one's check passes.
+                    try {
+                        kotlinx.coroutines.withTimeoutOrNull(60_000L) {
+                            io.github.novatv.play.data.Addons.airingsFlow(game).collect { l -> value = (mine + l).distinctBy { it.channel.id } }
+                        }
+                    } catch (x: Exception) { }
                 }
                 val list = airings
                 when {
@@ -505,27 +532,53 @@ private fun GamePicker(game: io.github.novatv.play.sports.SportEvent?, choose: (
     }
 }
 
-/** The channel list down the left, for multi-view. */
+/** Live TV for multi-view: the groups, as the Live TV tab lists them; with one chosen, its channels. */
 @Composable
-private fun ChannelPicker(chans: List<io.github.novatv.play.data.Channel>, current: Int, title: String,
-                          onPick: (io.github.novatv.play.data.Channel) -> Unit, onCancel: () -> Unit) {
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 4).coerceAtLeast(0))
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures(onTap = { onCancel() }) }
-        .pickerKeys(onCancel)) {
+private fun GroupPicker(group: String?, current: String?, choose: (String) -> Unit,
+                        onPick: (io.github.novatv.play.data.Channel) -> Unit, onBack: () -> Unit) {
+    val lib = App.repo.state.collectAsState().value.lib
+    val groups by produceState(emptyList<io.github.novatv.play.ui.Group>(), lib) {
+        value = withContext(kotlinx.coroutines.Dispatchers.Default) { io.github.novatv.play.ui.liveGroups(lib).filter { it.channels.isNotEmpty() } }
+    }
+    val g = group?.let { id -> groups.firstOrNull { it.id == id } }
+    Box(Modifier.fillMaxSize().background(Color(0x99000000)).pointerInput(Unit) { detectTapGestures(onTap = { onBack() }) }
+        .pickerKeys(onBack)) {
         Column(Modifier.width(460.dp).fillMaxHeight().background(Color(0xF00A0E17)).pointerInput(Unit) { detectTapGestures { } }) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = T.h2, modifier = Modifier.weight(1f))
-                Pill("Cancel", onClick = onCancel)
+                Text(g?.name ?: "Pick a group", style = T.h2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Pill("Back", onClick = onBack, icon = Icons.AutoMirrored.Rounded.ArrowBack)
             }
-            LazyColumn(state = state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                itemsIndexed(chans, key = { _, c -> c.id }) { i, c ->
-                    Tile({ onPick(c) }, Modifier.fillMaxWidth().height(56.dp).let { if (i == current) it.takesFocus() else it }, shape = RoundedCornerShape(10.dp), scale = 1.02f,
-                        color = if (i == current) C.accent.copy(alpha = 0.25f) else Color.Transparent) {
-                        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${c.number}", style = T.small, modifier = Modifier.width(52.dp))
-                            Logo(c.logo, c.name, Modifier.width(56.dp).height(38.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text(c.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (group != null && g == null) {
+                // Still loading, or the group is gone: then the groups.
+                if (groups.isNotEmpty()) LaunchedEffect(Unit) { onBack() }
+                Text("Loading…", style = T.small, modifier = Modifier.padding(16.dp))
+            } else if (g == null) {
+                if (groups.isEmpty()) Text("Loading groups…", style = T.small, modifier = Modifier.padding(16.dp))
+                LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(groups, key = { _, x -> x.id }) { i, x ->
+                        Tile({ choose(x.id) }, Modifier.fillMaxWidth().height(52.dp).let { if (i == 0) it.takesFocus() else it },
+                            shape = RoundedCornerShape(10.dp), scale = 1.02f, color = Color.Transparent) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(x.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text("${x.channels.size}", style = T.small)
+                            }
+                        }
+                    }
+                }
+            } else {
+                val at = g.channels.indexOfFirst { it.id == current }
+                val state = rememberLazyListState(initialFirstVisibleItemIndex = (at - 4).coerceAtLeast(0))
+                LazyColumn(state = state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(g.channels, key = { _, c -> c.id }) { i, c ->
+                        val here = i == at
+                        Tile({ onPick(c) }, Modifier.fillMaxWidth().height(56.dp).let { if (here || (at < 0 && i == 0)) it.takesFocus() else it }, shape = RoundedCornerShape(10.dp), scale = 1.02f,
+                            color = if (here) C.accent.copy(alpha = 0.25f) else Color.Transparent) {
+                            Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("${c.number}", style = T.small, modifier = Modifier.width(52.dp))
+                                Logo(c.logo, c.name, Modifier.width(56.dp).height(38.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(c.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }

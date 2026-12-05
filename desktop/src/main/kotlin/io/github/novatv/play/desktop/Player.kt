@@ -388,7 +388,7 @@ fun PlayerScreen(start: PlayItem, window: WindowState, onClose: () -> Unit) {
     // Back from multi-view: the keys go to the player again.
     LaunchedEffect(multi) { if (!multi) repeat(5) { try { focus.requestFocus(); return@LaunchedEffect } catch (e: Exception) { delay(60) } } }
     if (multi && live != null) {
-        MultiScreen(live, index, (index + 1).mod(live.channels.size)) { ch ->
+        MultiScreen(live, index) { ch ->
             multi = false
             // One screen again: the channel itself (in 4K), joining the front of the list if it came from Sports.
             val at = live.channels.indexOfFirst { it.id == ch.id }
