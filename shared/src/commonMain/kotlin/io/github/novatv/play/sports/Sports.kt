@@ -126,14 +126,14 @@ object Follow {
         if (!hasPicks(s)) return true
         // A country's sides are followed one by one: its men's team, A / high-performance side, women, U19, others.
         if (s == Sport.CRICKET) {
-            val comps = Cricket.withSplitNations(store.sportsComps)
+            val comps = CricketPicks.effective(store.sportsComps)
             if (e.teams.any { side -> Cricket.nation(side.name)?.let { Cricket.nationKey(it, Cricket.sideKind(side.name)) in comps } == true }) return true
-        }
-        if (s == Sport.CRICKET) Cricket.tournament(e.subtitle, e.teams.map { it.name })?.let { tn ->
-            // National sides picked inside the tournament narrow it to their matches.
-            val picks = leagueTeams("cricket:intl:${tn.name}")
-            val narrowed = picks.isEmpty() || e.teams.any { side -> picks.any { (_, name) -> Cricket.sameSide(side.name, name) } }
-            if ((Cricket.ALL_INTERNATIONAL in store.sportsComps || Cricket.tournamentKey(tn.name) in store.sportsComps) && narrowed) return true
+            // International by format or tournament (national sides picked inside a tournament narrow it to theirs),
+            // domestic by format.
+            if (CricketPicks.follows(e, comps) { tn ->
+                    val picks = leagueTeams("cricket:intl:${tn.name}")
+                    picks.isEmpty() || e.teams.any { side -> picks.any { (_, name) -> Cricket.sameSide(side.name, name) } }
+                }) return true
         }
         if (s == Sport.CRICKET) e.subtitle?.let { c -> Cricket.leagueHome(c, e.teams.map { it.name }) }?.let { home ->
             if (Cricket.leaguesKey(home) in store.sportsComps) return true
@@ -162,10 +162,19 @@ object Follow {
         else -> l.id
     }
 
-    fun isFollowed(l: League): Boolean = if (l.id.startsWith("cricket:")) followKey(l) in store.sportsComps else l.id in store.sportsLeagues
+    fun isFollowed(l: League): Boolean = when {
+        // A tournament followed in any of its formats.
+        l.id.startsWith("cricket:intl:") -> CricketPicks.effective(store.sportsComps).any { it.startsWith(followKey(l) + "|") }
+        l.id.startsWith("cricket:") -> followKey(l) in store.sportsComps
+        else -> l.id in store.sportsLeagues
+    }
 
     fun follow(l: League, on: Boolean) {
-        if (l.id.startsWith("cricket:")) store.sportsComps = if (on) store.sportsComps + followKey(l) else store.sportsComps - followKey(l)
+        if (l.id.startsWith("cricket:intl:")) {
+            val k = followKey(l)
+            store.sportsComps = if (on) store.sportsComps + k
+                else CricketPicks.effective(store.sportsComps).filterNot { it == k || it.startsWith("$k|") }.toSet() + Cricket.SIDES_SPLIT
+        } else if (l.id.startsWith("cricket:")) store.sportsComps = if (on) store.sportsComps + followKey(l) else store.sportsComps - followKey(l)
         else store.sportsLeagues = if (on) store.sportsLeagues + l.id else store.sportsLeagues - l.id
     }
 

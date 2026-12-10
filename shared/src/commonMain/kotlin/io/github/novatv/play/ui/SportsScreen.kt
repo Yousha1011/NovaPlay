@@ -448,71 +448,23 @@ private fun SportPicks(sport: Sport, v: Int, changed: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) { Spinner(size = 22.dp); Spacer(Modifier.width(10.dp)); Text("Loading clubs and series…", style = T.small) }
             }
             if (sport == Sport.CRICKET) {
-                item { SectionTitle("International tournaments", Modifier.padding(top = 10.dp), trailing = "ICC events, cups and trophies") }
-                item(key = "intl:all") {
-                    val on = remember(v) { io.github.novatv.play.sports.Cricket.ALL_INTERNATIONAL in store.sportsComps }
-                    Pill((if (on) "✓ " else "") + "All international tournaments", selected = on, onClick = {
-                        val k = io.github.novatv.play.sports.Cricket.ALL_INTERNATIONAL
-                        store.sportsComps = if (on) store.sportsComps - k else store.sportsComps + k
-                        changed()
-                    })
-                }
-                val groups = io.github.novatv.play.sports.Cricket.tournaments.map { it.group to it.name }.distinct().groupBy({ it.first }, { it.second })
-                for ((group, names) in groups) item(key = "intl:$group") {
-                    Column {
-                        Text(group, style = T.body, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-                        LazyRow(Modifier.rememberFocusInList(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(names, key = { it }) { n ->
-                                val k = io.github.novatv.play.sports.Cricket.tournamentKey(n)
-                                val on = remember(v) { k in store.sportsComps }
-                                Pill((if (on) "✓ " else "") + n, selected = on, onClick = {
-                                    store.sportsComps = if (on) store.sportsComps - k else store.sportsComps + k
-                                    changed()
-                                })
-                            }
-                        }
-                    }
-                }
-            }
-            if (cricket.isNotEmpty()) {
-                item { SectionTitle("Countries", Modifier.padding(top = 10.dp), trailing = "national sides, then leagues") }
-                for ((country, national, comps2) in cricket) item(key = "cr:$country") {
-                    Column {
-                        Text(country, style = T.body, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
-                        LazyRow(Modifier.rememberFocusInList(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val Cr = io.github.novatv.play.sports.Cricket
-                            val nKeys = Cr.nationKeys(country)
-                            val lKey = Cr.leaguesKey(country)
-                            // The follows as they stand (an old "National team" counts as every side), saved split by side.
-                            fun comps() = Cr.withSplitNations(store.sportsComps)
-                            fun save(c: Set<String>) { store.sportsComps = c + Cr.SIDES_SPLIT; changed() }
-                            // The whole country: every side and all its leagues.
-                            if (national) item {
-                                val all = remember(v) { comps().let { c -> nKeys.all { it in c } && lKey in c } }
-                                Pill((if (all) "✓ " else "") + "All of $country", selected = all, onClick = {
-                                    save(if (all) comps() - nKeys.toSet() - lKey else comps() + nKeys + lKey)
-                                })
-                            }
-                            // Each side apart: the men's team, A / high-performance, women, U19, others (XI, Legends).
-                            if (national) items(Cr.SIDES, key = { "side:" + it.first }) { (kind, label) ->
-                                val k = Cr.nationKey(country, kind)
-                                val on = remember(v) { k in comps() }
-                                Pill((if (on) "✓ " else "") + label, selected = on, onClick = { save(if (on) comps() - k else comps() + k) })
-                            }
-                            item {
-                                val on = remember(v) { lKey in store.sportsComps }
-                                Pill((if (on) "✓ " else "") + "All leagues", selected = on, onClick = {
-                                    store.sportsComps = if (on) store.sportsComps - lKey else store.sportsComps + lKey
-                                    changed()
-                                })
-                            }
-                            items(comps2, key = { it }) { c ->
-                                val key = "${sport.name}|$c"
-                                val on = remember(v) { key in store.sportsComps }
-                                Pill((if (on) "✓ " else "") + c, selected = on, onClick = {
-                                    store.sportsComps = if (on) store.sportsComps - key else store.sportsComps + key
-                                    changed()
-                                })
+                // International and Domestic: all, by format, each format's tournaments or competitions, and sides.
+                val parts = io.github.novatv.play.sports.CricketPicks.parts(events.orEmpty())
+                for (part in parts) {
+                    item(key = "cp:${part.title}") { SectionTitle(part.title, Modifier.padding(top = 10.dp), trailing = part.note) }
+                    part.lines.forEachIndexed { i, line ->
+                        item(key = "cp:${part.title}:$i:${line.title}") {
+                            Column {
+                                if (line.title != null) Text(line.title, style = T.body, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
+                                LazyRow(Modifier.rememberFocusInList(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    items(line.picks, key = { it.key }) { p ->
+                                        val on = remember(v) { p.key in io.github.novatv.play.sports.CricketPicks.effective(store.sportsComps) }
+                                        Pill((if (on) "✓ " else "") + p.label, selected = on, onClick = {
+                                            store.sportsComps = io.github.novatv.play.sports.CricketPicks.toggled(store.sportsComps, p.key)
+                                            changed()
+                                        })
+                                    }
+                                }
                             }
                         }
                     }

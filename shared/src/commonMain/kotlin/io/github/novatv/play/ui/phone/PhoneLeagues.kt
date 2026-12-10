@@ -136,50 +136,24 @@ fun PhoneLeagues(nav: Nav) {
             if (events == null) item { Text("Loading clubs and series…", style = P.small, modifier = Modifier.padding(horizontal = 20.dp)) }
 
             if (sport == Sport.CRICKET) {
-                item { Section("INTERNATIONAL") }
-                item {
-                    Group(null) {
-                        val on = remember(v) { Cricket.ALL_INTERNATIONAL in store.sportsComps }
-                        Pick("All international cricket", on) { toggleComp(Cricket.ALL_INTERNATIONAL, on) }
-                    }
-                }
-                // Each competition: follow it, then (once followed) pick sides inside it to list only their matches.
-                val intl = Follow.cricketCompetitions().filter { it.id.startsWith("cricket:intl:") }
-                for (l in intl) item(key = "intl:${l.id}") {
-                    Group(null) {
-                        val on = remember(v) { Follow.isFollowed(l) }
-                        Pick(l.name, on) {
-                            if (on) {
-                                Follow.follow(l, false)
-                                store.sportsLeagueTeams = store.sportsLeagueTeams.filterNot { it.startsWith("${l.id}|") }.toSet()
-                            } else Follow.follow(l, true)
-                            changed()
-                        }
-                        if (on) {
-                            Text("Sides: pick to list only theirs", style = P.small, modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 4.dp))
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (n in Cricket.followSides()) {
-                                    val k = "${l.id}|$n|$n"
-                                    val picked = remember(v) { k in store.sportsLeagueTeams }
-                                    Text(n, style = P.small.copy(color = if (picked) Color.Black else Color.White),
-                                        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (picked) Color(0xFF4DA3FF) else Color(0x22FFFFFF))
-                                            .tap { store.sportsLeagueTeams = if (picked) store.sportsLeagueTeams - k else store.sportsLeagueTeams + k; changed() }
-                                            .padding(horizontal = 10.dp, vertical = 5.dp))
+                // International and Domestic: all, by format, each format's tournaments or competitions, and sides.
+                val parts = io.github.novatv.play.sports.CricketPicks.parts(events.orEmpty())
+                for (part in parts) {
+                    item(key = "cp:${part.title}") { Section(part.title.uppercase()) }
+                    item(key = "cp:${part.title}:note") { Text(part.note, style = P.small, modifier = Modifier.padding(horizontal = 20.dp)) }
+                    part.lines.forEachIndexed { i, line ->
+                        item(key = "cp:${part.title}:$i:${line.title}") {
+                            Group(line.title) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for (p in line.picks) {
+                                        val on = remember(v) { p.key in io.github.novatv.play.sports.CricketPicks.effective(store.sportsComps) }
+                                        Text(p.label, style = P.small.copy(color = if (on) Color.Black else Color.White),
+                                            modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Color(0xFF4DA3FF) else Color(0x22FFFFFF))
+                                                .tap { store.sportsComps = io.github.novatv.play.sports.CricketPicks.toggled(store.sportsComps, p.key); changed() }
+                                                .padding(horizontal = 12.dp, vertical = 7.dp))
+                                    }
                                 }
                             }
-                        }
-                    }
-                }
-                if (cricket.isNotEmpty()) item { Section("COUNTRIES' OWN COMPETITIONS") }
-                for ((country, _, comps2) in cricket) item(key = "cr:$country") {
-                    Group(country) {
-                        val lKey = Cricket.leaguesKey(country)
-                        val l = remember(v) { lKey in store.sportsComps }
-                        Pick("All leagues", l) { toggleComp(lKey, l) }
-                        for (c in comps2) {
-                            val k = "${sport.name}|$c"
-                            val on = remember(v) { k in store.sportsComps }
-                            Pick(c, on) { toggleComp(k, on) }
                         }
                     }
                 }
