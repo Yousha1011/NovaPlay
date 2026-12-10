@@ -315,27 +315,42 @@ fun SportsPickerScreen(nav: Nav) {
 private fun CricketFollowPane(version: Int, followFocus: FocusRequester, modifier: Modifier, changed: () -> Unit) {
     val store = App.store
     val P = io.github.novatv.play.sports.CricketPicks
-    var intl by remember { mutableStateOf(true) }
+    // Step by step: International or Domestic, then a format (or all), then the list.
+    var part by remember { mutableStateOf<Boolean?>(null) }
+    var picked by remember { mutableStateOf(false) }
     var fmt by remember { mutableStateOf<String?>(null) }
+    val intl = part == true
     val events by produceState<List<io.github.novatv.play.sports.SportEvent>>(emptyList()) { value = App.repo.sportCatalog(Sport.CRICKET).orEmpty() }
     val now = remember(version) { P.effective(store.sportsComps) }
     fun toggle(keys: List<String>) { store.sportsComps = P.toggledAll(store.sportsComps, keys); changed() }
     fun on(keys: List<String>) = keys.isNotEmpty() && keys.all { it in now }
 
     Column(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill("International", selected = part == true, modifier = Modifier.focusRequester(followFocus),
+                onClick = { if (part != true) { part = true; picked = false; fmt = null } })
+            Pill("Domestic", selected = part == false, onClick = { if (part != false) { part = false; picked = false; fmt = null } })
+        }
+        if (part == null) {
+            Spacer(Modifier.height(16.dp))
+            Text("Pick International or Domestic.", style = T.body.copy(color = SportsLook.Dim))
+            return@Column
+        }
+        Spacer(Modifier.height(10.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            item { Pill("International", selected = intl, onClick = { intl = true }) }
-            item { Pill("Domestic", selected = !intl, onClick = { intl = false }) }
-            item { Spacer(Modifier.width(18.dp)) }
-            item { Pill("All formats", selected = fmt == null, onClick = { fmt = null }) }
-            items(P.FORMATS, key = { it }) { f -> Pill(P.label(f), selected = fmt == f, onClick = { fmt = f }) }
+            item { Pill("All formats", selected = picked && fmt == null, onClick = { picked = true; fmt = null }) }
+            items(P.FORMATS, key = { it }) { f -> Pill(P.label(f), selected = picked && fmt == f, onClick = { picked = true; fmt = f }) }
+        }
+        if (!picked) {
+            Spacer(Modifier.height(16.dp))
+            Text("Pick a format.", style = T.body.copy(color = SportsLook.Dim))
+            return@Column
         }
         Spacer(Modifier.height(10.dp))
         val allKeys = if (intl) listOf(fmt?.let { P.intlFormatKey(it) } ?: io.github.novatv.play.sports.Cricket.ALL_INTERNATIONAL)
             else listOf(fmt?.let { P.domesticFormatKey(it) } ?: P.ALL_DOMESTIC)
         val what = (fmt?.let { P.label(it) + " " } ?: "") + if (intl) "international cricket" else "domestic cricket"
-        Pill(if (on(allKeys)) "★ Following all $what" else "☆ Follow all $what", selected = on(allKeys),
-            modifier = Modifier.focusRequester(followFocus), onClick = { toggle(allKeys) })
+        Pill(if (on(allKeys)) "★ Following all $what" else "☆ Follow all $what", selected = on(allKeys), onClick = { toggle(allKeys) })
         Spacer(Modifier.height(12.dp))
 
         LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
