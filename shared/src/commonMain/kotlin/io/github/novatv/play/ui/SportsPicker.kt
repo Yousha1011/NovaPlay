@@ -350,7 +350,19 @@ private fun CricketFollowPane(version: Int, followFocus: FocusRequester, modifie
         val allKeys = if (intl) listOf(fmt?.let { P.intlFormatKey(it) } ?: io.github.novatv.play.sports.Cricket.ALL_INTERNATIONAL)
             else listOf(fmt?.let { P.domesticFormatKey(it) } ?: P.ALL_DOMESTIC)
         val what = (fmt?.let { P.label(it) + " " } ?: "") + if (intl) "international cricket" else "domestic cricket"
-        Pill(if (on(allKeys)) "★ Following all $what" else "☆ Follow all $what", selected = on(allKeys), onClick = { toggle(allKeys) })
+        // Every card listed below, for Select all / Unselect all.
+        val listed = if (intl) P.intlTournaments(fmt).flatMap { it.second } + P.sideGroups(events).flatMap { g -> g.second.map { it.key } }
+            else P.domesticComps(events, fmt).flatMap { (_, l) -> l.map { P.compKey(it) } } +
+                io.github.novatv.play.sports.Cricket.major.map { io.github.novatv.play.sports.Cricket.leaguesKey(it) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(if (on(allKeys)) "★ Following all $what" else "☆ Follow all $what", selected = on(allKeys), onClick = { toggle(allKeys) })
+            Pill("✓ Select all", onClick = {
+                store.sportsComps = P.effective(store.sportsComps) + listed + io.github.novatv.play.sports.Cricket.SIDES_SPLIT; changed()
+            })
+            Pill("✕ Unselect all", onClick = {
+                store.sportsComps = P.effective(store.sportsComps) - listed.toSet() + io.github.novatv.play.sports.Cricket.SIDES_SPLIT; changed()
+            })
+        }
         Spacer(Modifier.height(12.dp))
 
         LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
