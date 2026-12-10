@@ -100,10 +100,19 @@ object CricketPicks {
         val f = format(e)
         val sides = e.teams.map { it.name }
         val tn = Cricket.tournament(e.subtitle, sides)
-        if (tn != null) return narrowed(tn) && (Cricket.ALL_INTERNATIONAL in comps || intlFormatKey(f) in comps || tournamentKey(tn.name, f) in comps)
+        if (tn != null) {
+            // Tournaments and tours are the main (men's) teams' matches; A, women's, U19 and other sides come in by
+            // their own buttons, or by a tournament that is theirs (Women's World Cup, U19 World Cup, Emerging Asia Cup).
+            val theirs = Regex("women|u19|under.?19|emerging", RegexOption.IGNORE_CASE).containsMatchIn(tn.name)
+            if (!theirs && !mainSides(sides)) return false
+            return narrowed(tn) && (Cricket.ALL_INTERNATIONAL in comps || intlFormatKey(f) in comps || tournamentKey(tn.name, f) in comps)
+        }
         if (e.subtitle?.let { Cricket.leagueHome(it, sides) } == null) return false
         return ALL_DOMESTIC in comps || domesticFormatKey(f) in comps
     }
+
+    /** A men's national team (not A, women's, U19 or an XI) is playing. */
+    fun mainSides(sides: List<String>) = sides.any { Cricket.nation(it) != null && Cricket.sideKind(it) == Cricket.MEN }
 
     // ---------- the choices ----------
 

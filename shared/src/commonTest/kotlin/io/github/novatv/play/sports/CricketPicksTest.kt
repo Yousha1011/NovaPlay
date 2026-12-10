@@ -53,4 +53,10 @@ class CricketPicksTest {
         assertTrue(intl.any { it.title == "A / High Performance" && it.picks.any { p -> p.label == "Pakistan Shaheens" } })
         assertTrue(parts[1].lines.first().picks.map { it.label }.containsAll(listOf("All domestic", "Test", "ODI", "T20")))
     }
+
+    @Test fun mainTeamsOnlyInToursAndSeries() {
+        assertTrue(P.mainSides(listOf("Cricket South Africa Invitation XI", "England")))
+        assertFalse(P.mainSides(listOf("South Africa Women", "India Women")))
+        assertFalse(P.mainSides(listOf("South Africa A", "England Lions")))
+    }
 }
