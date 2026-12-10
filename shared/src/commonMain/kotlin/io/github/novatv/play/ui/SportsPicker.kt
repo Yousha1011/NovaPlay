@@ -208,8 +208,10 @@ fun SportsPickerScreen(nav: Nav) {
 
                 Spacer(Modifier.width(18.dp))
 
+                // Cricket: International or Domestic, by format, then tournaments or leagues, then sides.
+                if (selectedSport == Sport.CRICKET && searchQuery.isBlank()) CricketFollowPane(version, followFocus, Modifier.weight(1f).fillMaxHeight()) { version++ }
                 // Right Content Area: League tabs + Alphabetical teams grid
-                Column(Modifier.weight(1f).fillMaxHeight()) {
+                else Column(Modifier.weight(1f).fillMaxHeight()) {
                     // League horizontal chips
                     if (leagues.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -299,6 +301,72 @@ fun SportsPickerScreen(nav: Nav) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Cricket on Follow Teams & Leagues: International or Domestic; All formats, Test, ODI, T20 or Others; following all of
+ * that; its tournaments (International) or leagues by country (Domestic); then International's sides, main teams apart
+ * from A / High Performance, Women, U19 and other sides.
+ */
+@Composable
+private fun CricketFollowPane(version: Int, followFocus: FocusRequester, modifier: Modifier, changed: () -> Unit) {
+    val store = App.store
+    val P = io.github.novatv.play.sports.CricketPicks
+    var intl by remember { mutableStateOf(true) }
+    var fmt by remember { mutableStateOf<String?>(null) }
+    val events by produceState<List<io.github.novatv.play.sports.SportEvent>>(emptyList()) { value = App.repo.sportCatalog(Sport.CRICKET).orEmpty() }
+    val now = remember(version) { P.effective(store.sportsComps) }
+    fun toggle(keys: List<String>) { store.sportsComps = P.toggledAll(store.sportsComps, keys); changed() }
+    fun on(keys: List<String>) = keys.isNotEmpty() && keys.all { it in now }
+
+    Column(modifier) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            item { Pill("International", selected = intl, onClick = { intl = true }) }
+            item { Pill("Domestic", selected = !intl, onClick = { intl = false }) }
+            item { Spacer(Modifier.width(18.dp)) }
+            item { Pill("All formats", selected = fmt == null, onClick = { fmt = null }) }
+            items(P.FORMATS, key = { it }) { f -> Pill(P.label(f), selected = fmt == f, onClick = { fmt = f }) }
+        }
+        Spacer(Modifier.height(10.dp))
+        val allKeys = if (intl) listOf(fmt?.let { P.intlFormatKey(it) } ?: io.github.novatv.play.sports.Cricket.ALL_INTERNATIONAL)
+            else listOf(fmt?.let { P.domesticFormatKey(it) } ?: P.ALL_DOMESTIC)
+        val what = (fmt?.let { P.label(it) + " " } ?: "") + if (intl) "international cricket" else "domestic cricket"
+        Pill(if (on(allKeys)) "★ Following all $what" else "☆ Follow all $what", selected = on(allKeys),
+            modifier = Modifier.focusRequester(followFocus), onClick = { toggle(allKeys) })
+        Spacer(Modifier.height(12.dp))
+
+        LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 30.dp), modifier = Modifier.fillMaxSize()) {
+            fun header(t: String, note: String? = null) = item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
+                    Text(t, style = T.h2.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                    if (note != null) Text(note, style = T.small.copy(color = SportsLook.Dim))
+                }
+            }
+            fun card(label: String, keys: List<String>, abbr: String) = item(key = keys.joinToString()) {
+                val team = TeamInfo("", keys.first(), label, label, abbr, null, null, null, null, null)
+                TeamPickerCard(team = team, followed = on(keys), onClick = { toggle(keys) })
+            }
+            if (intl) {
+                header((fmt?.let { "$it tournaments" } ?: "Tournaments"), if (fmt == null) "Every format they're played in" else null)
+                for ((label, keys) in P.intlTournaments(fmt)) card(label, keys, label.filter { it.isUpperCase() }.take(3).ifEmpty { label.take(3).uppercase() })
+                for ((title, picks) in P.sideGroups(events)) {
+                    header(title, if (title == "Main teams") "Their matches in every format and tournament" else null)
+                    for (p in picks) card(p.label, listOf(p.key), p.label.take(3).uppercase())
+                }
+            } else {
+                val comps = P.domesticComps(events, fmt)
+                if (events.isEmpty()) header("Loading leagues…")
+                else if (comps.isEmpty()) header("No ${fmt?.let { P.label(it) + " " } ?: ""}leagues in the next two weeks", "Follow all of it above to list them when they start")
+                for ((country, list) in comps) {
+                    header(country)
+                    for (c in list) card(c, listOf(P.compKey(c)), country.take(3).uppercase())
+                }
+                header("Every league of a country", "Those starting later too")
+                for (c in io.github.novatv.play.sports.Cricket.major) card("$c leagues", listOf(io.github.novatv.play.sports.Cricket.leaguesKey(c)), c.take(3).uppercase())
             }
         }
     }

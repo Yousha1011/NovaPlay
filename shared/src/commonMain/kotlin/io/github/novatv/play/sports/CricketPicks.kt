@@ -153,6 +153,37 @@ object CricketPicks {
         )
     }
 
+    /** International tournaments played in [f] (every format when null), each with the keys that follow it. */
+    fun intlTournaments(f: String?): List<Pair<String, List<String>>> =
+        Cricket.tournaments.distinctBy { it.name }.filter { f == null || f in formats(it) }.map { t ->
+            val label = if (t.name == "Bilateral series and tours") Cricket.INTERNATIONAL_FIXTURES else t.name
+            label to (if (f == null) formats(t) else listOf(f)).map { tournamentKey(t.name, it) }
+        }
+
+    /** Domestic competitions in the next weeks' [events], under their most common format, by country. */
+    fun domesticComps(events: List<SportEvent>, f: String?): List<Pair<String, List<String>>> {
+        val c = Cricket
+        val rows = events.mapNotNull { e ->
+            val comp = e.subtitle ?: return@mapNotNull null
+            val sides = e.teams.map { it.name }
+            if (c.tournament(comp, sides) != null) return@mapNotNull null
+            val home = c.leagueHome(comp, sides) ?: return@mapNotNull null
+            Triple(comp, home, format(e))
+        }.groupBy { it.first }.map { (comp, l) -> Triple(comp, l.first().second, l.groupingBy { it.third }.eachCount().maxByOrNull { it.value }!!.key) }
+            .filter { f == null || it.third == f }
+        val order = c.major + rows.map { it.second }.filter { it !in c.major && it != "Other" }.distinct().sorted() + "Other"
+        return order.mapNotNull { country -> rows.filter { it.second == country }.map { it.first }.sorted().takeIf { it.isNotEmpty() }?.let { country to it } }
+    }
+
+    /** International sides to follow: main teams (full members, then nations seen in [events]), then the other kinds. */
+    fun sideGroups(events: List<SportEvent>): List<Pair<String, List<Pick>>> {
+        val c = Cricket
+        val seen = events.flatMap { it.teams }.mapNotNull { c.nation(it.name) }.toSet()
+        val main = c.major + seen.filter { it !in c.major }.sorted()
+        return listOf("Main teams" to main.map { Pick(c.nationKey(it), it) }) +
+            c.SIDES.drop(1).map { (kind, title) -> title to c.major.map { Pick(c.nationKey(it, kind), sideName(it, kind)) } }
+    }
+
     /** "Pakistan Shaheens", "India A", "England Women", "Pakistan U19", "Pakistan (XI, Legends)". */
     private fun sideName(country: String, kind: String) = when (kind) {
         "A" -> mapOf("England" to "England Lions", "Ireland" to "Ireland Wolves", "Pakistan" to "Pakistan Shaheens")[country] ?: "$country A"
