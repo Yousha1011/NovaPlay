@@ -475,27 +475,29 @@ private fun SportPicks(sport: Sport, v: Int, changed: () -> Unit) {
                 }
             }
             if (cricket.isNotEmpty()) {
-                item { SectionTitle("Countries", Modifier.padding(top = 10.dp), trailing = "national team, then leagues") }
+                item { SectionTitle("Countries", Modifier.padding(top = 10.dp), trailing = "national sides, then leagues") }
                 for ((country, national, comps2) in cricket) item(key = "cr:$country") {
                     Column {
                         Text(country, style = T.body, modifier = Modifier.padding(top = 6.dp, bottom = 6.dp))
                         LazyRow(Modifier.rememberFocusInList(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val nKey = io.github.novatv.play.sports.Cricket.nationKey(country)
-                            val lKey = io.github.novatv.play.sports.Cricket.leaguesKey(country)
-                            // The whole country: its national side and all its leagues.
+                            val Cr = io.github.novatv.play.sports.Cricket
+                            val nKeys = Cr.nationKeys(country)
+                            val lKey = Cr.leaguesKey(country)
+                            // The follows as they stand (an old "National team" counts as every side), saved split by side.
+                            fun comps() = Cr.withSplitNations(store.sportsComps)
+                            fun save(c: Set<String>) { store.sportsComps = c + Cr.SIDES_SPLIT; changed() }
+                            // The whole country: every side and all its leagues.
                             if (national) item {
-                                val both = remember(v) { nKey in store.sportsComps && lKey in store.sportsComps }
-                                Pill((if (both) "✓ " else "") + "All of $country", selected = both, onClick = {
-                                    store.sportsComps = if (both) store.sportsComps - nKey - lKey else store.sportsComps + nKey + lKey
-                                    changed()
+                                val all = remember(v) { comps().let { c -> nKeys.all { it in c } && lKey in c } }
+                                Pill((if (all) "✓ " else "") + "All of $country", selected = all, onClick = {
+                                    save(if (all) comps() - nKeys.toSet() - lKey else comps() + nKeys + lKey)
                                 })
                             }
-                            if (national) item {
-                                val on = remember(v) { nKey in store.sportsComps }
-                                Pill((if (on) "✓ " else "") + "National team", selected = on, onClick = {
-                                    store.sportsComps = if (on) store.sportsComps - nKey else store.sportsComps + nKey
-                                    changed()
-                                })
+                            // Each side apart: the men's team, A / high-performance, women, U19, others (XI, Legends).
+                            if (national) items(Cr.SIDES, key = { "side:" + it.first }) { (kind, label) ->
+                                val k = Cr.nationKey(country, kind)
+                                val on = remember(v) { k in comps() }
+                                Pill((if (on) "✓ " else "") + label, selected = on, onClick = { save(if (on) comps() - k else comps() + k) })
                             }
                             item {
                                 val on = remember(v) { lKey in store.sportsComps }

@@ -124,7 +124,11 @@ object Follow {
         val s = e.league.sport
         if (!sportOn(s)) return false
         if (!hasPicks(s)) return true
-        if (s == Sport.CRICKET && e.teams.any { side -> Cricket.nation(side.name)?.let { Cricket.nationKey(it) in store.sportsComps } == true }) return true
+        // A country's sides are followed one by one: its men's team, A / high-performance side, women, U19, others.
+        if (s == Sport.CRICKET) {
+            val comps = Cricket.withSplitNations(store.sportsComps)
+            if (e.teams.any { side -> Cricket.nation(side.name)?.let { Cricket.nationKey(it, Cricket.sideKind(side.name)) in comps } == true }) return true
+        }
         if (s == Sport.CRICKET) Cricket.tournament(e.subtitle, e.teams.map { it.name })?.let { tn ->
             // National sides picked inside the tournament narrow it to their matches.
             val picks = leagueTeams("cricket:intl:${tn.name}")
@@ -338,7 +342,48 @@ object Cricket {
     fun tournamentKey(name: String) = "CRICKET|intl:$name"
     const val ALL_INTERNATIONAL = "CRICKET|intl:*"
 
-    fun nationKey(country: String) = "CRICKET|nation:$country"
+    /**
+     * Following [country]'s side of kind [kind] ([SIDES]): its men's team is the plain key (as stored before sides
+     * were split), the others add the kind ("CRICKET|nation:Pakistan|A").
+     */
+    fun nationKey(country: String, kind: String = MEN) = if (kind == MEN) "CRICKET|nation:$country" else "CRICKET|nation:$country|$kind"
+
+    const val MEN = "Men"
+    /** A country's sides, as the Sports setup offers them: (kind, button). */
+    val SIDES = listOf(MEN to "Men's team", "A" to "A / High Performance", "Women" to "Women", "U19" to "U19", "Other" to "Other sides")
+
+    /** Every side of [country] (the "All of" button and the old single "National team"). */
+    fun nationKeys(country: String) = SIDES.map { nationKey(country, it.first) }
+
+    /**
+     * Which of a country's sides [side] is: Women (their A sides too), U19, A (A, Lions, Wolves, Shaheens, High
+     * Performance, Emerging, Development), Other (XI, Legends, Masters), else the men's team.
+     */
+    fun sideKind(side: String): String {
+        val n = side.trim()
+        fun ends(vararg t: String) = t.any { n.endsWith(" $it", ignoreCase = true) || n.contains(" $it ", ignoreCase = true) }
+        return when {
+            ends("Women") -> "Women"
+            ends("U19", "U-19", "Under-19s", "Under 19s", "Under-19", "Under 19") -> "U19"
+            ends("A", "Lions", "Wolves", "Shaheens", "High Performance", "Emerging", "Development") -> "A"
+            ends("XI", "Legends", "Masters") -> "Other"
+            else -> MEN
+        }
+    }
+
+    /** Set once a follow list's countries were split by side (so an old "National team" isn't widened again). */
+    const val SIDES_SPLIT = "CRICKET|nation-sides"
+
+    /**
+     * [comps] as followed now: before sides were split, a country's "National team" meant all its sides, so a list
+     * without [SIDES_SPLIT] keeps them all.
+     */
+    fun withSplitNations(comps: Set<String>): Set<String> {
+        if (SIDES_SPLIT in comps) return comps
+        val old = comps.filter { it.startsWith("CRICKET|nation:") && it.count { c -> c == '|' } == 1 }
+        if (old.isEmpty()) return comps
+        return comps + old.flatMap { nationKeys(it.removePrefix("CRICKET|nation:")) }
+    }
     /** Every league of a country, including ones that start later. */
     fun leaguesKey(country: String) = "CRICKET|leagues:$country"
 }
