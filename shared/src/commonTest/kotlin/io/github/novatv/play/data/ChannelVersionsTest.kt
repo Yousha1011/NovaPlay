@@ -45,6 +45,17 @@ class ChannelVersionsTest {
         val list = ChannelVersions.forMatch(listOf(Airing(all[9], null, "Match feed")), streams, all)
         assertEquals(listOf("10", "4", "3", "1", "2", "5"), list.map { it.channel.id })
     }
+
+    @Test fun serverListGetsChannelsNamedByTheDevicesOwnAddons() {
+        fun addon(label: String) = Airing(ch("addon:$label", "$label · CNCVerse Bridge", Addons.CATEGORY), null, "x")
+        val server = listOf(Airing(all[9], null, "Match feed"))
+        // The server's list stays first and as it was; PTV Sports, named by CNCVerse, follows with every version.
+        val out = ChannelVersions.addToServerList(server, listOf(addon("PTV SPORTS HD"), addon("SKY SPORTS CRICKET"), addon("Link 1")), all)
+        assertEquals(listOf("10", "4", "3", "1", "2", "5"), out.map { it.channel.id })
+        assertTrue(out.drop(1).all { it.why == ChannelVersions.ADDON_SAYS })
+        // Nothing new named: the server's list itself.
+        assertEquals(server, ChannelVersions.addToServerList(server, listOf(addon("Link 1")), all))
+    }
 }
 
 class ChannelVersionsCountriesTest {

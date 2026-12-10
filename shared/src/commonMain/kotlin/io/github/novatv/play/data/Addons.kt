@@ -90,6 +90,18 @@ object Addons {
     /** How often [refresh] reads the addons again while the app is open. */
     const val REFRESH_MS = 15 * 60_000L
 
+    /** Your NovaPlay server's own addon (its link ends in /k/<key>): it reads its addons for you. */
+    fun isServer(a: Addon) = Regex("""/k/[^/]+$""").containsMatchIn(a.base)
+
+    /**
+     * [streams] less those from your NovaPlay server's addon (named "label · <addon name>"): the server already
+     * added the channels its addons name to its list.
+     */
+    fun notFromServer(streams: List<io.github.novatv.play.sports.Airing>): List<io.github.novatv.play.sports.Airing> {
+        val names = list().filter(::isServer).map { " · " + it.name }
+        return if (names.isEmpty()) streams else streams.filter { s -> names.none { s.channel.name.endsWith(it) } }
+    }
+
     private fun catalogsOf(a: Addon) =
         // Your NovaPlay server already picked each of its addons' event catalogs: all of its catalogs are read (by name,
         // PenguPlay's "Soccer - TV" was left out because StremVerse's "Live Events" was there).

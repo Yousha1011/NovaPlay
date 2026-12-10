@@ -352,8 +352,15 @@ fun MatchPage(nav: Nav, start: SportEvent) {
     val listed by produceState<List<Airing>?>(null, airings, addonNames) {
         val found = airings ?: run { value = null; return@produceState }
         value = found
-        // The server's list already has every version and the channels addons name.
-        if (withContext(IO) { runCatching { io.github.novatv.play.data.NovaServer.forMatch(e) }.getOrNull() } != null) return@produceState
+        // The server's list already has every version and the channels its own addons name; the addons only this
+        // device reads (CNCVerse refuses the server) add the channels they name, with every version.
+        val server = withContext(IO) { runCatching { io.github.novatv.play.data.NovaServer.forMatch(e) }.getOrNull() }
+        if (server != null) {
+            value = withContext(IO) {
+                runCatching { io.github.novatv.play.data.ChannelVersions.addToServerList(found, io.github.novatv.play.data.Addons.notFromServer(fromAddons), App.repo.state.value.lib.channels) }.getOrDefault(found)
+            }
+            return@produceState
+        }
         value = withContext(IO) {
             runCatching { io.github.novatv.play.data.ChannelVersions.forMatch(found, fromAddons, App.repo.state.value.lib.channels, e) }.getOrDefault(found)
         }

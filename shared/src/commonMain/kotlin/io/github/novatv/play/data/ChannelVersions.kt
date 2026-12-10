@@ -141,6 +141,18 @@ object ChannelVersions {
     }
 
     /** "Watch on your channels": the guide's channels, then those addons name, with all their versions. Blocking. */
+    /**
+     * Your NovaPlay server's list for a match ([server]: every version, and the channels named by the addons it reads),
+     * plus the channels named by the addons only this device reads ([addonStreams] from them; CNCVerse, which refuses
+     * the server), each with every version. The server's list keeps its order; the new ones follow.
+     */
+    fun addToServerList(server: List<Airing>, addonStreams: List<Airing>, all: List<Channel>): List<Airing> {
+        val named = namedByAddons(addonStreams, all).filter { n -> server.none { HdTwin.core(it.channel.name) == HdTwin.core(n.channel.name) } }
+        if (named.isEmpty()) return server
+        val have = server.map { it.channel.id }.toSet()
+        return server + expand(named, all).filter { it.channel.id !in have }
+    }
+
     fun forMatch(airings: List<Airing>, addonStreams: List<Airing>, all: List<Channel>, ev: io.github.novatv.play.sports.SportEvent? = null): List<Airing> {
         val named = namedByAddons(addonStreams, all).filter { n -> airings.none { HdTwin.core(it.channel.name) == HdTwin.core(n.channel.name) } }
         val list = expand(airings + named, all)
