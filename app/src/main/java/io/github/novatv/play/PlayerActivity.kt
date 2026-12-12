@@ -1182,7 +1182,7 @@ class PlayerActivity : ComponentActivity() {
                             if (c != null) Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
                                 .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (c.number > 0) { Text("${c.number}", style = T.body); Spacer(Modifier.width(8.dp)) }
-                                Text(c.name, style = T.small.copy(color = C.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(c.name, style = T.small.copy(color = C.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); io.github.novatv.play.ui.LangTag(c)
                                 if (hd) { Spacer(Modifier.width(8.dp)); Text("HD", style = T.tiny.copy(color = C.accent)) }
                                 if (active == i) Text("♪", style = T.h2.copy(color = C.accent))
                             }
@@ -1335,7 +1335,7 @@ class PlayerActivity : ComponentActivity() {
                             Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Logo(a.channel.logo, a.channel.name, Modifier.size(56.dp, 38.dp))
                                 Spacer(Modifier.width(12.dp))
-                                Text(a.channel.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(a.channel.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis); io.github.novatv.play.ui.LangTag(a.channel)
                             }
                         }
                     }
@@ -1385,7 +1385,7 @@ class PlayerActivity : ComponentActivity() {
                                 Text("${c.number}", style = T.small, modifier = Modifier.width(48.dp))
                                 Logo(c.logo, c.name, Modifier.size(56.dp, 38.dp))
                                 Spacer(Modifier.width(12.dp))
-                                Text(c.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(c.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis); io.github.novatv.play.ui.LangTag(c)
                             }
                         }
                     }
@@ -1410,7 +1410,7 @@ class PlayerActivity : ComponentActivity() {
                         Text("${c.number}", style = T.small, modifier = Modifier.width(48.dp))
                         Logo(c.logo, c.name, Modifier.size(56.dp, 38.dp))
                         Spacer(Modifier.width(12.dp))
-                        Text(c.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(c.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis); io.github.novatv.play.ui.LangTag(c)
                     }
                 }
             }

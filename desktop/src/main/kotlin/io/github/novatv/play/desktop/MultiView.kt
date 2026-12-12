@@ -362,7 +362,7 @@ fun MultiScreen(live: PlayItem.Live, first: Int, onExit: (io.github.novatv.play.
                                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
                                     if (c.number > 0) { Text("${c.number}", style = T.body); Spacer(Modifier.width(8.dp)) }
-                                    Text(c.name, style = T.small.copy(color = C.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(c.name, style = T.small.copy(color = C.text), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); io.github.novatv.play.ui.LangTag(c)
                                     if (s.hd) { Spacer(Modifier.width(8.dp)); Text("HD", style = T.tiny.copy(color = C.accent)) }
                                     if (active == i) Text("♪", style = T.h2.copy(color = C.accent))
                                 }

@@ -229,7 +229,7 @@ private fun GuideLine(c: Channel, list: List<Channel>, index: Int, start: Long, 
             Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (App.store.showChannelNumbers) Text(if (c.number > 0) "${c.number}" else "", style = T.body.copy(color = C.dim), maxLines = 1, modifier = Modifier.width(58.dp))
                 if (App.store.showChannelLogos) { Logo(c.logo, c.name, Modifier.size(54.dp, 36.dp)); Spacer(Modifier.width(12.dp)) }
-                Text(c.name, style = T.body.copy(color = C.text, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Text(c.name, style = T.body.copy(color = C.text, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)); io.github.novatv.play.ui.LangTag(c)
                 if (fav) { Spacer(Modifier.width(6.dp)); Text("★", style = T.small.copy(color = C.gold)) }
                 if (c.catchup) { Spacer(Modifier.width(6.dp)); Badge("CATCH-UP", C.panelHi) }
             }

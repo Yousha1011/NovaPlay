@@ -281,7 +281,7 @@ fun ChannelLine(c: Channel, onClick: () -> Unit, onLongClick: () -> Unit, onFocu
             if (App.store.showChannelLogos) { Logo(c.logo, c.name, Modifier.size(60.dp, 40.dp)); Spacer(Modifier.width(12.dp)) }
             // Shares, rather than fixed widths, so the row also fits a phone.
             Row(Modifier.weight(0.42f), verticalAlignment = Alignment.CenterVertically) {
-                Text(c.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(c.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(c)
                 if (fav) { Spacer(Modifier.width(6.dp)); Text("★", style = T.small.copy(color = C.gold)) }
                 if (c.catchup) { Spacer(Modifier.width(6.dp)); Badge("CATCH-UP", C.panelHi) }
             }

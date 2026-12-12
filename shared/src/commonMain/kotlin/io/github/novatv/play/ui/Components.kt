@@ -186,3 +186,14 @@ fun Placeholders(rows: Int = 6, poster: Boolean = false, modifier: Modifier = Mo
         }
     }
 }
+
+/** The channel's language ("Hindi", "Arabic") as a small tag, when its name or group tells; none for addon streams. */
+@Composable
+fun LangTag(c: io.github.novatv.play.data.Channel) {
+    if (c.categoryId == io.github.novatv.play.data.Addons.CATEGORY || c.id.startsWith("addon:")) return
+    val lang = androidx.compose.runtime.remember(c.id, c.name) { io.github.novatv.play.data.ChannelLanguage.of(c) } ?: return
+    Spacer(Modifier.width(6.dp))
+    Box(Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0x33FFFFFF)).padding(horizontal = 6.dp, vertical = 1.dp)) {
+        Text(lang, style = T.tiny.copy(color = Color(0xFFDDE3EE)), maxLines = 1)
+    }
+}

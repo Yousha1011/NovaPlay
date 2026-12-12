@@ -292,7 +292,7 @@ internal fun AiringRow(a: Airing, modifier: Modifier = Modifier, onLongClick: ((
             Logo(a.channel.logo, a.channel.name, Modifier.size(78.dp, 52.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(a.channel.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text(a.channel.name, style = T.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(a.channel) }
                 Text(a.programme?.let { "${clock(it.start)} ${it.title}" } ?: a.why, style = T.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))

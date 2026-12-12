@@ -360,7 +360,7 @@ private fun ChannelStrip(title: String, list: List<Channel>, clearable: Boolean 
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 ChannelLogo(c.logo, c.name, Modifier.size(96.dp, 64.dp))
                 Spacer(Modifier.height(8.dp))
-                Text(c.name, style = P.head.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text(c.name, style = P.head.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(c) }
                 Text(p?.title ?: "No information", style = P.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -506,7 +506,7 @@ fun PhoneChannelRow(c: Channel, onClick: () -> Unit) {
         // Settings > Live TV: channel logos and numbers.
         if (App.store.showChannelLogos) { ChannelLogo(c.logo, c.name, Modifier.size(84.dp, 56.dp)); Spacer(Modifier.width(14.dp)) }
         Column(Modifier.weight(1f)) {
-            Text((if (App.store.showChannelNumbers && c.number > 0) "${c.number}  " else "") + c.name, style = P.head, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text((if (App.store.showChannelNumbers && c.number > 0) "${c.number}  " else "") + c.name, style = P.head, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(c) }
             if (p != null) {
                 Text("${clock(p.start)}  ${p.title}", style = P.small.copy(color = Color(0xFFCCCCD0)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))

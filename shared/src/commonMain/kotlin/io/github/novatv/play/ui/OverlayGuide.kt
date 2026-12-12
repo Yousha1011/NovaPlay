@@ -102,7 +102,7 @@ fun OverlayGuide(playing: List<Channel>, playingIndex: Int, onPlay: (List<Channe
                             Logo(c.logo, c.name, Modifier.size(57.dp, 38.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(c.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text(c.name, style = T.body.copy(fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(c) }
                                 Text(p?.title ?: "No guide information", style = T.small.copy(color = C.dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 if (p != null) Bar(((t - p.start).toFloat() / (p.stop - p.start)).coerceIn(0f, 1f), Modifier.width(140.dp).padding(top = 3.dp), color = C.text)
                             }

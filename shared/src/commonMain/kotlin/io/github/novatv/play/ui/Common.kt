@@ -90,7 +90,7 @@ fun ChannelCard(c: Channel, onClick: () -> Unit, modifier: Modifier = Modifier, 
             Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 9.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (c.number > 0) { Text("${c.number}", style = T.small.copy(color = C.faint)); Spacer(Modifier.width(8.dp)) }
-                    Text(c.name, style = T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.name, style = T.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis); io.github.novatv.play.ui.LangTag(c)
                 }
                 Text(if (p != null) p.title else "No guide data", style = T.small.copy(color = if (p != null) C.dim else C.faint),
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

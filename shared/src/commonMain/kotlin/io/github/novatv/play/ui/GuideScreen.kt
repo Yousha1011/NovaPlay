@@ -229,7 +229,7 @@ private fun GuideRow(c: Channel, list: List<Channel>, index: Int, start: Long, c
             Row(Modifier.fillMaxSize().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (c.number > 0 && App.store.showChannelNumbers) Text("${c.number}", style = T.small.copy(color = C.faint), maxLines = 1, modifier = Modifier.width(44.dp))
                 if (App.store.showChannelLogos) { Logo(c.logo, c.name, Modifier.size(54.dp, 36.dp)); Spacer(Modifier.width(8.dp)) }
-                Text(c.name, style = T.small.copy(color = C.text, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text(c.name, style = T.small.copy(color = C.text, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(c) }
             }
         }
         Box(Modifier.width(gridW).fillMaxHeight()) {

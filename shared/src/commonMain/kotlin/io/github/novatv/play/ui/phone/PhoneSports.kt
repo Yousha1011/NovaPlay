@@ -517,7 +517,7 @@ private fun AiringCard(list: List<Airing>, i: Int) {
         ChannelLogo(air.channel.logo, air.channel.name, Modifier.size(84.dp, 56.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(air.channel.name, style = P.head, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text(air.channel.name, style = P.head, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); io.github.novatv.play.ui.LangTag(air.channel) }
             // An addon stream listed straight away, still being checked (it drops out if it doesn't open).
             if (io.github.novatv.play.data.Addons.isChecking(air.channel.url)) Text("Checking…", style = P.small.copy(color = P.blue, fontSize = 12.sp))
             Text(air.programme?.let { "${clock(it.start)}  ${it.title}" } ?: air.why, style = P.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
